@@ -44,7 +44,7 @@ import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertTrue;
 
-/** Read-only access through an entity manager whose own properties change its connection policy. */
+/** Read-only access through an entity manager whose own properties change its connection policy, with a pool of one connection. */
 public class TestReadOnlySessionConnectionPolicy {
     private static final Map<String, Object> EXCLUSIVE =
             Map.of(EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always);
@@ -69,6 +69,9 @@ public class TestReadOnlySessionConnectionPolicy {
                 .property(PersistenceUnitProperties.JDBC_URL, url)
                 .property(PersistenceUnitProperties.JDBC_USER, "sa")
                 .property(PersistenceUnitProperties.JDBC_PASSWORD, "")
+                .property(PersistenceUnitProperties.CONNECTION_POOL + PersistenceUnitProperties.CONNECTION_POOL_INITIAL, "1")
+                .property(PersistenceUnitProperties.CONNECTION_POOL + PersistenceUnitProperties.CONNECTION_POOL_MIN, "1")
+                .property(PersistenceUnitProperties.CONNECTION_POOL + PersistenceUnitProperties.CONNECTION_POOL_MAX, "1")
                 .property(PersistenceUnitProperties.WEAVING, "false")
                 .property(PersistenceUnitProperties.LOGGING_LEVEL, "OFF")
                 .createEntityManagerFactory();
@@ -115,6 +118,26 @@ public class TestReadOnlySessionConnectionPolicy {
             // Without explicit find properties, find starts a persistence context here.
             assertEquals("country", em.find(Country.class, 1, LockModeType.NONE, Map.of()).name);
             assertFalse(em.unwrap(EntityManagerImpl.class).hasActivePersistenceContext());
+        }
+    }
+
+    @Test(timeout = 10000)
+    public void persistenceContextAfterReadOnlyQueryWithConnectionProperty() {
+        try (EntityManager em = emf.createEntityManager(EXCLUSIVE)) {
+            em.createNamedQuery("ReadOnlyPolicyCountry.all", Country.class).getSingleResult();
+            assertEquals("country", em.createQuery("select c.name from ReadOnlyPolicyCountry c", String.class).getSingleResult());
+        }
+    }
+
+    @Test
+    public void readOnlySessionAfterConnectionPropertyChanged() {
+        try (EntityManager em = emf.createEntityManager()) {
+            em.unwrap(EntityManagerImpl.class).getReadOnlySession();
+            em.setProperty(EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always);
+            assertExclusive(em);
+            em.unwrap(EntityManagerImpl.class).setProperties(Map.of());
+            ClientSession session = (ClientSession) em.unwrap(EntityManagerImpl.class).getReadOnlySession();
+            assertFalse(session.getConnectionPolicy().isExclusiveAlways());
         }
     }
 
