@@ -166,6 +166,18 @@ public class RefreshMetadataTest {
     }
 
     @Test
+    public void skippedGenerationLeavesTheSchemaOfANewerSkippedOneAlone() {
+        EntityManagerFactoryDelegate first = factory.unwrap();
+        factory.refreshMetadata(null);
+        EntityManagerFactoryDelegate second = factory.unwrap();
+        factory.refreshMetadata(null);
+
+        assertFalse(deployWithSchemaScript(second).isEmpty());
+        assertEquals("", deployWithSchemaScript(first));
+        assertFalse(deployWithSchemaScript(factory.unwrap()).isEmpty());
+    }
+
+    @Test
     public void skippedGenerationCreatesTheSchemaIfThereIsNoCurrentOne() {
         EntityManagerFactoryDelegate skipped = factory.unwrap();
         factory.refreshMetadata(null);

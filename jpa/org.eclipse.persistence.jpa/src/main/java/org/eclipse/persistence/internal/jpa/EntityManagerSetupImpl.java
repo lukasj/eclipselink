@@ -498,6 +498,16 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     private final Object registrationLock = new Object();
 
     /**
+     * Orders the schema generation of all versions that refreshMetadata created from one another.
+     */
+    private SchemaGenerationOrder schemaGenerationOrder = new SchemaGenerationOrder();
+
+    /**
+     * The number of refreshes that led to this version.
+     */
+    private int metadataVersion;
+
+    /**
      * Used to distinguish the various DDL options.
      * Verification option is not included, because it does not modify the database content.
      */
@@ -4701,6 +4711,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         EntityManagerSetupImpl newSetupImpl = new EntityManagerSetupImpl(uniqueName, sessionName);
         newSetupImpl.setIsInContainerMode(isInContainerMode);
         newSetupImpl.enableWeaving = enableWeaving;
+        newSetupImpl.schemaGenerationOrder = schemaGenerationOrder;
+        newSetupImpl.metadataVersion = metadataVersion + 1;
         Map<Object, Object> refreshProperties = new HashMap<>(getSession().getProperties());
         if (properties != null){
             refreshProperties.putAll(properties);
@@ -4727,11 +4739,14 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
     }
 
     /**
-     * Return true if the metadata has expired and the session of a newer version is already registered.
+     * Return true if the metadata has expired and a newer version may already have data in the tables.
      */
-    private boolean isReplacedByRegisteredSession() {
+    private boolean isSchemaOwnedByNewerVersion() {
         if (!isMetadataExpired) {
             return false;
+        }
+        if (schemaGenerationOrder.latestVersion > metadataVersion) {
+            return true;
         }
         Session registered = SessionManager.getManager().getSessions().get(session.getName());
         return registered != null && registered != session;
@@ -4754,17 +4769,28 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
      * Generate the DDL per the properties specified.
      */
     private void writeDDL(Map<String, ?> props, ClassLoader classLoader) {
-        // The tables belong to the newer version, an old one that is deployed late must not drop them.
-        // A newer version that registers only after this check is not noticed.
-        if (isReplacedByRegisteredSession()) {
-            session.log(SessionLog.INFO, SessionLog.DDL, "schema_generation_skipped_expired_metadata", new Object[] {persistenceUnitInfo.getPersistenceUnitName(), session.getName()});
-            return;
+        // No version can be used before it gets past this lock, even if it has no schema to generate. So an old version
+        // that is deployed late either finishes before a newer one stores data, or it leaves the tables alone.
+        synchronized (schemaGenerationOrder) {
+            if (isSchemaOwnedByNewerVersion()) {
+                session.log(SessionLog.INFO, SessionLog.DDL, "schema_generation_skipped_expired_metadata", new Object[] {persistenceUnitInfo.getPersistenceUnitName(), session.getName()});
+                return;
+            }
+            DatabaseSessionImpl schemaSession = getDatabaseSession(props);
+            try (SchemaGenerationAccessor accessor = schemaSession != getDatabaseSession()
+                    && schemaSession.getAccessor() instanceof SchemaGenerationAccessor borrowed ? borrowed : null) {
+                writeDDL(props, schemaSession, classLoader);
+            }
+            schemaGenerationOrder.latestVersion = Math.max(schemaGenerationOrder.latestVersion, metadataVersion);
         }
-        DatabaseSessionImpl schemaSession = getDatabaseSession(props);
-        try (SchemaGenerationAccessor accessor = schemaSession != getDatabaseSession()
-                && schemaSession.getAccessor() instanceof SchemaGenerationAccessor borrowed ? borrowed : null) {
-            writeDDL(props, schemaSession, classLoader);
-        }
+    }
+
+    /**
+     * Shared by all versions of a refreshed persistence unit, and the lock for their schema generation.
+     */
+    private static final class SchemaGenerationOrder {
+        /** The latest version that got past its schema generation. */
+        private int latestVersion;
     }
 
     public void writeDDL(Map<String, ?> props, DatabaseSessionImpl session, ClassLoader classLoader) {
