@@ -726,6 +726,7 @@ public class EJBQueryImpl<X> extends QueryImpl implements JpaQuery<X> {
                     if (cursors.isEmpty()) {
                         executionContext.unregisterQuery(this);
                     }
+                    executionContext.cursorClosed();
                 });
             }
             return cursor;

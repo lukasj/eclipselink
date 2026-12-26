@@ -46,6 +46,7 @@ import org.eclipse.persistence.config.PersistenceUnitProperties;
 import org.eclipse.persistence.config.QueryHints;
 import org.eclipse.persistence.internal.jpa.EntityManagerImpl;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
+import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.JpaEntityManager;
 import org.eclipse.persistence.jpa.JpaQuery;
 import org.eclipse.persistence.jpa.PersistenceProvider;
@@ -53,6 +54,8 @@ import org.eclipse.persistence.queries.Cursor;
 import org.eclipse.persistence.queries.ReadAllQuery;
 import org.eclipse.persistence.sessions.broker.SessionBroker;
 import org.eclipse.persistence.sessions.server.ClientSession;
+import org.eclipse.persistence.sessions.server.ConnectionPool;
+import org.eclipse.persistence.sessions.server.ServerSession;
 import org.junit.After;
 import org.junit.Before;
 import org.junit.Test;
@@ -189,8 +192,7 @@ public class TestReadOnlySessionCompositeUnit {
     /** With a pool of one connection, the persistence context needs the exclusive connection of the read-only session. */
     @Test(timeout = 10000)
     public void persistenceContextAfterReadOnlyQueryWithExclusiveConnection() {
-        try (EntityManager em = emf.createEntityManager(Map.of(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES,
-                Map.of(cities, Map.of(EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always))))) {
+        try (EntityManager em = emf.createEntityManager(exclusiveCityProperties())) {
             assertReadOnlyQueries(em, "city");
             assertEquals("city", cityName(em));
             em.clear();
@@ -206,12 +208,14 @@ public class TestReadOnlySessionCompositeUnit {
     @Test(timeout = 10000)
     public void persistenceContextWhileReadOnlyCursorIsOpen() throws Exception {
         try (Connection otherDatabase = createOtherCityDatabase()) {
-            execute(otherDatabase, "insert into RO_CU_CITY values (4, 'fourth city')");
+            execute(otherDatabase, "insert into RO_CU_CITY values (4, 'fourth city')", "insert into RO_CU_CITY values (5, 'fifth city')");
             try (EntityManager em = emf.createEntityManager(otherCityProperties())) {
                 Cursor cursor = readOnlyCityCursor(em);
                 assertEquals("other city", ((City) cursor.next()).name);
                 assertNoPersistenceContext(em);
+                assertFalse(cursor.isClosed());
                 assertEquals("other city", cityName(em));
+                assertFalse(cursor.isClosed());
                 assertEquals("fourth city", ((City) cursor.next()).name);
                 cursor.close();
             }
@@ -222,23 +226,82 @@ public class TestReadOnlySessionCompositeUnit {
     @Test(timeout = 10000)
     public void removedConnectionPropertiesOfMemberWhileReadOnlyCursorIsOpen() throws Exception {
         try (Connection otherDatabase = createOtherCityDatabase()) {
-            execute(otherDatabase, "insert into RO_CU_CITY values (4, 'fourth city')");
+            execute(otherDatabase, "insert into RO_CU_CITY values (4, 'fourth city')", "insert into RO_CU_CITY values (5, 'fifth city')");
             try (EntityManager em = emf.createEntityManager(otherCityProperties())) {
                 Cursor cursor = readOnlyCityCursor(em);
                 assertEquals("other city", ((City) cursor.next()).name);
+                assertFalse(cursor.isClosed());
                 em.setProperty(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES, Map.of());
                 assertReadOnlyQueries(em, "city");
+                assertFalse(cursor.isClosed());
                 assertEquals("fourth city", ((City) cursor.next()).name);
                 cursor.close();
             }
         }
     }
 
+    /** The replaced read-only session returns its connection when its last cursor is closed. */
+    @Test(timeout = 10000)
+    public void replacedReadOnlySessionReturnsConnectionAfterLastCursor() throws Exception {
+        execute(cityDatabase, "insert into RO_CU_CITY values (4, 'fourth city')", "insert into RO_CU_CITY values (5, 'fifth city')");
+        try (EntityManager em = emf.createEntityManager(exclusiveCityProperties())) {
+            Cursor first = readOnlyCityCursor(em);
+            Cursor second = readOnlyCityCursor(em);
+            em.setProperty(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES, Map.of());
+            assertFalse(first.isClosed());
+            first.close();
+            assertFalse(second.isClosed());
+            assertEquals(1, usedCityConnections());
+            // Reading all rows closes the cursor.
+            while (second.hasNext()) {
+                second.next();
+            }
+            assertTrue(second.isClosed());
+            assertEquals(0, usedCityConnections());
+            assertEquals("city", cityName(em));
+        }
+    }
+
+    /** The persistence context has its own connection, the one of the read-only session is not needed after the cursor. */
+    @Test(timeout = 10000)
+    public void readOnlySessionReturnsConnectionAfterCursorWithPersistenceContext() throws Exception {
+        execute(cityDatabase, "insert into RO_CU_CITY values (4, 'fourth city')", "insert into RO_CU_CITY values (5, 'fifth city')");
+        cityPool().setMaxNumberOfConnections(2);
+        try (EntityManager em = emf.createEntityManager(exclusiveCityProperties())) {
+            Cursor cursor = readOnlyCityCursor(em);
+            assertEquals("city", cityName(em));
+            assertFalse(cursor.isClosed());
+            assertEquals(2, usedCityConnections());
+            cursor.close();
+            assertEquals(1, usedCityConnections());
+            try (EntityManager other = emf.createEntityManager(exclusiveCityProperties())) {
+                assertEquals("city", cityName(other));
+            }
+        }
+        assertEquals(0, usedCityConnections());
+    }
+
+    private Map<String, Object> exclusiveCityProperties() {
+        return Map.of(EntityManagerProperties.COMPOSITE_UNIT_PROPERTIES,
+                Map.of(cities, Map.of(EntityManagerProperties.EXCLUSIVE_CONNECTION_MODE, ExclusiveConnectionMode.Always)));
+    }
+
+    private ConnectionPool cityPool() {
+        SessionBroker broker = (SessionBroker) emf.unwrap(AbstractSession.class);
+        return ((ServerSession) broker.getSessionForName(cities)).getDefaultConnectionPool();
+    }
+
+    private int usedCityConnections() {
+        ConnectionPool pool = cityPool();
+        return pool.getTotalNumberOfConnections() - pool.getConnectionsAvailable().size();
+    }
+
     private static Cursor readOnlyCityCursor(EntityManager em) {
         ReadAllQuery query = new ReadAllQuery(City.class);
         query.addAscendingOrdering("id");
         query.setIsReadOnly(true);
-        query.useCursoredStream();
+        // With a page size of one the cursor stays open after the first rows.
+        query.useCursoredStream(1, 1);
         return ((JpaQuery<?>) em.unwrap(JpaEntityManager.class).createQuery(query)).getResultCursor();
     }
 

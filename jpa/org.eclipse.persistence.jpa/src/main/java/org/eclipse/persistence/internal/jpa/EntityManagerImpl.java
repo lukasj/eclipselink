@@ -207,7 +207,7 @@ public class EntityManagerImpl implements JpaEntityManager {
     /** Stores a session used for read-only queries. */
     protected AbstractSession readOnlySession;
 
-    /** Read-only sessions that had an open cursor when the connection properties changed, released on close. */
+    /** Read-only sessions that had an open cursor when the connection properties changed, released after their last cursor. */
     private final List<AbstractSession> replacedReadOnlySessions = new ArrayList<>(0);
 
     /**
@@ -1841,14 +1841,33 @@ public class EntityManagerImpl implements JpaEntityManager {
         if (this.readOnlySession == null) {
             return;
         }
-        for (Accessor accessor : getWriteAccessors(this.readOnlySession)) {
-            if (accessor.getCallCount() > 0) {
-                return;
-            }
+        if (hasOpenCursor(this.readOnlySession)) {
+            return;
         }
         AbstractSession session = this.readOnlySession;
         this.readOnlySession = null;
         session.release();
+    }
+
+    /**
+     * INTERNAL:
+     * Called after a cursor has been closed. Release the read-only sessions that were only kept for their open cursors:
+     * those that have been replaced, and the current one if the persistence context is used instead of it.
+     */
+    void releaseUnusedReadOnlySessions() {
+        for (AbstractSession session : new ArrayList<>(this.replacedReadOnlySessions)) {
+            if (!hasOpenCursor(session)) {
+                this.replacedReadOnlySessions.remove(session);
+                session.release();
+            }
+        }
+        if (hasActivePersistenceContext()) {
+            releaseReadOnlySession();
+        }
+    }
+
+    private static boolean hasOpenCursor(AbstractSession session) {
+        return getWriteAccessors(session).stream().anyMatch(accessor -> accessor.getCallCount() > 0);
     }
 
     /**
