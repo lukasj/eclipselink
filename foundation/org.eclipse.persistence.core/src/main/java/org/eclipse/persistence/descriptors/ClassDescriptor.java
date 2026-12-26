@@ -132,7 +132,6 @@ import org.eclipse.persistence.sessions.interceptors.CacheInterceptor;
 import org.eclipse.persistence.sessions.remote.DistributedSession;
 
 import java.io.Serializable;
-import java.lang.invoke.VarHandle;
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -4596,9 +4595,8 @@ public class ClassDescriptor extends CoreDescriptor<AttributeGroup, DescriptorEv
         // Not a synchronized method, that would change the computed serialVersionUID and break serialized projects.
         synchronized (this) {
             if (eventManager != null) {
+                // Before the field is set, as getEventManager() reads it without a lock.
                 eventManager.setDescriptor(this);
-                // getEventManager() reads the field without a lock, so the event manager has to be complete before it is set.
-                VarHandle.releaseFence();
             }
             this.eventManager = eventManager;
         }
