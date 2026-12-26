@@ -64,6 +64,7 @@ import org.eclipse.persistence.descriptors.DescriptorEvent;
 import org.eclipse.persistence.descriptors.DescriptorEventAdapter;
 import org.eclipse.persistence.exceptions.DatabaseException;
 import org.eclipse.persistence.indirection.IndirectContainer;
+import org.eclipse.persistence.internal.databaseaccess.Accessor;
 import org.eclipse.persistence.internal.jpa.deployment.SEPersistenceUnitInfo;
 import org.eclipse.persistence.internal.sessions.AbstractSession;
 import org.eclipse.persistence.jpa.PersistenceProvider;
@@ -218,6 +219,13 @@ public class TestEntityAgentCompositeUnit {
             for (String sql : statements) {
                 statement.execute(sql);
             }
+        }
+    }
+
+    private static String name(Connection database, String table) throws SQLException {
+        try (var statement = database.createStatement(); var rows = statement.executeQuery("select NAME from " + table)) {
+            rows.next();
+            return rows.getString(1);
         }
     }
 
@@ -599,6 +607,104 @@ public class TestEntityAgentCompositeUnit {
         agent.close();
         assertConnectionsReleased(emf);
         assertEquals(0, count(customerDatabase, "EA_CU_CUSTOMER") + count(orderDatabase, "EA_CU_ORDER"));
+    }
+
+    @Test
+    public void failedCreationReleasesTheOtherMember() {
+        List<ServerSession> members = ((SessionBroker) emf.unwrap(AbstractSession.class)).getSessionsByName().values()
+                .stream().map(ServerSession.class::cast).toList();
+        members.forEach(member -> member.getDefaultConnectionPolicy().setIsLazy(false));
+        // The broker acquires its members in this order.
+        ServerSession last = members.getLast();
+        ConnectionPool pool = last.getDefaultConnectionPool();
+        last.getConnectionPools().put(pool.getName(), new ConnectionPool(pool.getName(), pool.getLogin(), 0, 0, 1, last) {
+            @Override
+            public synchronized Accessor acquireConnection() {
+                throw new IllegalStateException("last member");
+            }
+        });
+        try {
+            IllegalStateException failure = assertThrows(IllegalStateException.class, () -> emf.createEntityAgent());
+            assertEquals("last member", failure.getMessage());
+            assertConnectionsReleased(emf);
+        } finally {
+            last.getConnectionPools().put(pool.getName(), pool);
+        }
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            assertEquals(2, connectionsInUse(emf));
+            agent.insert(new Order(1, "order", null));
+        }
+        assertConnectionsReleased(emf);
+    }
+
+    @Test
+    public void partialCommitOfEntitiesInvalidatesTheSharedCache() throws Exception {
+        verifySharedCacheAfterPartialCommit((agent, customer, order) -> {
+            agent.getTransaction().begin();
+            agent.update(customer);
+            agent.update(order);
+            assertThrows(RollbackException.class, () -> agent.getTransaction().commit());
+        });
+    }
+
+    @Test
+    public void partialCommitOfBulkUpdatesInvalidatesTheSharedCache() throws Exception {
+        verifySharedCacheAfterPartialCommit((agent, customer, order) -> {
+            agent.getTransaction().begin();
+            agent.createStatement("update AgentUnitCustomer c set c.name = 'new'").execute();
+            agent.createStatement("update AgentUnitOrder o set o.name = 'new'").execute();
+            assertThrows(RollbackException.class, () -> agent.getTransaction().commit());
+        });
+    }
+
+    @Test
+    public void partialCommitWithoutTransactionInvalidatesTheSharedCache() throws Exception {
+        verifySharedCacheAfterPartialCommit((agent, customer, order) -> {
+            assertThrows(IllegalStateException.class, () -> agent.update(customer));
+            assertThrows(IllegalStateException.class, () -> agent.update(order));
+        });
+    }
+
+    private interface PartialCommit {
+        void run(EntityAgent agent, Customer customer, Order order);
+    }
+
+    /** The commit of the second member fails. Which one that is depends on the order of the members. */
+    private void verifySharedCacheAfterPartialCommit(PartialCommit work) throws Exception {
+        AtomicInteger commits = new AtomicInteger();
+        boolean[] fail = {false};
+        for (AbstractSession member : ((SessionBroker) emf.unwrap(AbstractSession.class)).getSessionsByName().values()) {
+            member.getEventManager().addListener(new SessionEventAdapter() {
+                @Override
+                public void preCommitTransaction(SessionEvent event) {
+                    if (fail[0] && commits.incrementAndGet() % 2 == 0) {
+                        throw new IllegalStateException("second member");
+                    }
+                }
+            });
+        }
+        Customer customer = new Customer("old");
+        Order order = new Order(1, "old", null);
+        try (EntityAgent agent = emf.createEntityAgent()) {
+            agent.insert(customer);
+            agent.insert(order);
+            try (EntityManager em = emf.createEntityManager()) {
+                assertEquals("old", em.find(Customer.class, customer.id).name);
+                assertEquals("old", em.find(Order.class, 1).name);
+            }
+            customer.name = "new";
+            order.name = "new";
+            fail[0] = true;
+            work.run(agent, customer, order);
+            fail[0] = false;
+        }
+        String customerName = name(customerDatabase, "EA_CU_CUSTOMER");
+        String orderName = name(orderDatabase, "EA_CU_ORDER");
+        assertEquals(Set.of("old", "new"), Set.of(customerName, orderName));
+        try (EntityManager em = emf.createEntityManager()) {
+            assertEquals(customerName, em.find(Customer.class, customer.id).name);
+            assertEquals(orderName, em.find(Order.class, 1).name);
+        }
     }
 
     @Test

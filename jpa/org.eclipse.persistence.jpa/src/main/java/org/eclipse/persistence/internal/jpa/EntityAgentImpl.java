@@ -540,12 +540,14 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         joinTransaction();
         boolean owned = write && depth() == 0;
         int baseline = depth();
+        boolean committing = false;
         try {
             if (owned) {
                 session.beginTransaction();
             }
             T result = work.get();
             if (owned) {
+                committing = true;
                 session.commitTransaction();
             }
             if (depth() == 0) {
@@ -553,9 +555,9 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             }
             return result;
         } catch (RuntimeException | Error failure) {
-            if (owned) {
+            if (owned && !committing) {
                 discardCacheChanges();
-            } else if (failure instanceof DatabaseException database
+            } else if (!owned && failure instanceof DatabaseException database
                     && database.getInternalException() instanceof SQLException sql
                     && (platform(database).isPostgreSQL()
                         || sql.getSQLState() != null && sql.getSQLState().startsWith("40"))) {
@@ -575,6 +577,9 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
             } catch (RuntimeException | Error cleanup) {
                 poisoned = true;
                 suppress(failure, cleanup);
+            }
+            if (committing) {
+                cleanup(failure, this::invalidateCacheChanges);
             }
             throw failure;
         } finally {
@@ -1713,9 +1718,12 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         cacheClassInvalidations.clear();
     }
 
-    private void completeCacheChanges() {
+    /**
+     * Invalidates what the transaction changed. This is also needed after a failed commit,
+     * because a member of a composite persistence unit can already be committed.
+     */
+    private void invalidateCacheChanges() {
         var shared = factory.getAbstractSession();
-        Set<EntityKey> refreshes = new LinkedHashSet<>(cacheRefreshes);
         try {
             for (Class<?> type : cacheClassInvalidations) {
                 shared.getIdentityMapAccessor().invalidateClass(type);
@@ -1726,6 +1734,12 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
         } finally {
             discardCacheChanges();
         }
+    }
+
+    private void completeCacheChanges() {
+        var shared = factory.getAbstractSession();
+        Set<EntityKey> refreshes = new LinkedHashSet<>(cacheRefreshes);
+        invalidateCacheChanges();
         for (EntityKey key : refreshes) {
             ReadObjectQuery refresh = new ReadObjectQuery(key.type());
             refresh.setSelectionId(key.key());
@@ -1860,8 +1874,9 @@ public class EntityAgentImpl implements EntityAgent, QueryExecutionContext {
                 completeCacheChanges();
             } catch (RuntimeException | Error failure) {
                 poisoned |= committing;
-                discardCacheChanges();
+                if (!committing) { discardCacheChanges(); }
                 try { unwind(0); } catch (RuntimeException | Error cleanup) { poisoned = true; suppress(failure, cleanup); }
+                if (committing) { cleanup(failure, EntityAgentImpl.this::invalidateCacheChanges); }
                 if (failure instanceof Error error) { throw error; }
                 throw new RollbackException("Could not commit entity agent transaction", failure);
             } finally {
