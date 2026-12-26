@@ -589,10 +589,55 @@ public class TestProcessor extends ProcessorTestBase {
                     "MapAttribute<%s, ? extends Object, String> map", "TextAttribute<My$Part> text",
                     "ComparableAttribute<%s, ? extends Object> state", "SingularAttribute<%s, ? extends Object[]> states",
                     "NumericAttribute<%s, Integer> id", "SingularAttribute<%s, My$Part> part", "ComparableAttribute<%s, My$State> other",
-                    "SingularAttribute<%s, ? extends Object> box", "SingularAttribute<%s, ArrayList<? extends Object>> argument",
-                    "SingularAttribute<%s, HashMap<?, ? extends Object>> bounds", "SingularAttribute<%s, HashMap<? super My$State, ? extends Object[]>> arrays")
+                    "SingularAttribute<%s, ? extends Object> box", "SingularAttribute<%s, ? extends ArrayList<? extends Object>> argument",
+                    "SingularAttribute<%s, ? extends HashMap<?, ? extends Object>> bounds", "SingularAttribute<%s, ? extends HashMap<? super My$State, ? extends Object[]>> arrays")
                     .map(field -> field.formatted(entity[1])).sorted().toList(), getFields(result, entity[0], "public static volatile "));
         }
+    }
+
+    /**
+     * The classes of the unnamed package hide the ones of java.lang, and they have no qualified name. String has its usual
+     * meaning in the metamodel class, because the constants need it.
+     */
+    @Test
+    public void testUnnamedPackageWithClassesNamedLikeJavaLang() throws Exception {
+        TestFO entity = new TestFO("Unnamed", """
+                import jakarta.persistence.*;
+                @Entity public class Unnamed { @Id long id; Long number; String own; java.lang.String text; }
+                """);
+        Result result = runProject("unnamedPackageWithClassesNamedLikeJavaLang", getFullJavacOptions(), List.of(entity,
+                new TestFO("Long", "public enum Long { A }"), new TestFO("String", "public enum String { A }"),
+                new TestFO("Object", "public class Object { }")), PXML32, OXML32);
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Map.of("class_", "jakarta.persistence.metamodel.EntityType<Unnamed>",
+                "id", "jakarta.persistence.metamodel.NumericAttribute<Unnamed, java.lang.Long>",
+                "number", "jakarta.persistence.metamodel.ComparableAttribute<Unnamed, Long>",
+                "own", "jakarta.persistence.metamodel.ComparableAttribute<Unnamed, ?>",
+                "text", "jakarta.persistence.metamodel.TextAttribute<Unnamed>",
+                "ID", "java.lang.String", "NUMBER", "java.lang.String", "OWN", "java.lang.String", "TEXT", "java.lang.String"),
+                getFieldTypes(result, "Unnamed_"));
+    }
+
+    /**
+     * A package which is imported as a whole may have a class with the same name as one of java.lang.
+     */
+    @Test
+    public void testImportOnDemandOfClassesNamedLikeJavaLang() throws Exception {
+        TestFO entity = new TestFO("org.demand.Item", """
+                package org.demand;
+                import jakarta.persistence.*;
+                import org.other.*;
+                @Entity public class Item { @Id long id; Missing[] missing; }
+                """);
+        Result result = runProject("importOnDemandOfClassesNamedLikeJavaLang", getFullJavacOptions(), List.of(entity,
+                new TestFO("org.other.Long", "package org.other; public class Long { }"),
+                new TestFO("org.other.String", "package org.other; public class String { }")), PXML32, OXML32,
+                new ClassGenerator("org.other.Missing", "package org.other; public class Missing { }"));
+        Assert.assertTrue(String.join("\n", result.messages), result.success);
+        Assert.assertEquals(Map.of("class_", "jakarta.persistence.metamodel.EntityType<org.demand.Item>",
+                "id", "jakarta.persistence.metamodel.NumericAttribute<org.demand.Item, java.lang.Long>",
+                "missing", "jakarta.persistence.metamodel.SingularAttribute<org.demand.Item, org.other.Missing[]>",
+                "ID", "java.lang.String", "MISSING", "java.lang.String"), getFieldTypes(result, "org.demand.Item_"));
     }
 
     /**

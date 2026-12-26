@@ -57,9 +57,9 @@ final class BasicAttributes {
      * type is not known, as for a virtual attribute without a type.
      */
     TypeMirror getType(Element owner, MappingAccessor accessor) {
-        TypeMirror type = getDeclaredType(owner, accessor);
+        // The type of a virtual attribute comes from the mapping file, all of them share the same method.
+        TypeMirror type = accessor.usesVirtualAccess() ? null : getDeclaredType(owner, accessor);
         if (type == null) {
-            // a virtual attribute, its type comes from the mapping file
             type = getType(accessor.getRawClass().getName());
         }
         return type instanceof PrimitiveType primitive ? types.boxedClass(primitive).asType() : type;
@@ -91,8 +91,10 @@ final class BasicAttributes {
      * Return the simple name of the metamodel type for an attribute of the given type.
      */
     String getAttributeType(MappingAccessor accessor, TypeMirror type) {
-        // The runtime has no special types for a transformation, it is not mapped to a single column.
-        if (accessor instanceof TransformationAccessor || type == null || type.getKind() != TypeKind.DECLARED || !isResolved(type)) {
+        // The runtime has no special types for a transformation, it is not mapped to a single column. It only knows
+        // the return type of the method which all the virtual attributes share.
+        if (accessor instanceof TransformationAccessor || accessor.usesVirtualAccess() || type == null
+                || type.getKind() != TypeKind.DECLARED || !isResolved(type) || hasRawType(type)) {
             return "SingularAttribute";
         }
         if (isClass(type, "java.lang.Boolean")) {
@@ -128,8 +130,24 @@ final class BasicAttributes {
     }
 
     /**
+     * Return true if the resolved type contains a generic class without type arguments. The runtime does not select
+     * a special type then.
+     */
+    private static boolean hasRawType(TypeMirror type) {
+        return switch (type) {
+            case null -> false;
+            case ArrayType array -> hasRawType(array.getComponentType());
+            case WildcardType wildcard -> hasRawType(wildcard.getExtendsBound()) || hasRawType(wildcard.getSuperBound());
+            case DeclaredType declared -> declared.getTypeArguments().isEmpty() && !((TypeElement) declared.asElement()).getTypeParameters().isEmpty()
+                    || hasRawType(getOuterType(declared)) || declared.getTypeArguments().stream().anyMatch(BasicAttributes::hasRawType);
+            default -> false;
+        };
+    }
+
+    /**
      * Return the source code of a resolved type with its type arguments. A class which the metamodel class can not
-     * access is replaced by a wildcard.
+     * access is replaced by a wildcard. A type with such an argument is only a bound of the type of the attribute:
+     * if State is not accessible, {@code Code<State>} is a {@code ? extends Code<?>} but not a {@code Code<?>}.
      *
      * @param accessible returns whether the metamodel class can access the given class
      * @param classNames returns the name to use for an accessible class with the given qualified name
@@ -154,11 +172,27 @@ final class BasicAttributes {
                 TypeElement element = (TypeElement) declared.asElement();
                 String name = outer == null ? classNames.apply(element.getQualifiedName().toString())
                         : toSource(outer, accessible, classNames) + "." + element.getSimpleName();
-                yield declared.getTypeArguments().isEmpty() ? name : declared.getTypeArguments().stream()
+                if (declared.getTypeArguments().isEmpty()) {
+                    yield name;
+                }
+                String source = declared.getTypeArguments().stream()
                         .map(argument -> toSource(argument, accessible, classNames)).collect(Collectors.joining(", ", name + "<", ">"));
+                yield !source.startsWith("?") && declared.getTypeArguments().stream().anyMatch(argument -> isReplaced(argument, accessible, classNames))
+                        ? "? extends " + source : source;
             }
             default -> throw new IllegalArgumentException(type.toString());
         };
+    }
+
+    /**
+     * Return true if the source code of the type is a wildcard which is not in the type itself.
+     */
+    private boolean isReplaced(TypeMirror type, Predicate<TypeElement> accessible, UnaryOperator<String> classNames) {
+        if (type instanceof WildcardType wildcard) {
+            TypeMirror bound = wildcard.getExtendsBound() != null ? wildcard.getExtendsBound() : wildcard.getSuperBound();
+            return bound != null && isReplaced(bound, accessible, classNames);
+        }
+        return toSource(type, accessible, classNames).startsWith("?");
     }
 
     /**

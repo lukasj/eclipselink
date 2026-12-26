@@ -325,10 +325,11 @@ public class TestProcessor40 extends ProcessorTestBase {
         options.add("-proc:full");
         Result result = runProject("basicAttributeTypesFromXML", options, List.of(entity), PXML32, mappings);
         Assert.assertTrue(String.join("\n", result.messages), result.success);
-        Assert.assertEquals(List.of("EmbeddableType<Virtual> class_", "NumericAttribute<Virtual, Integer> count", "NumericAttribute<Virtual, Long> key", "SingularAttribute<Virtual, ArrayList> list",
-                // The runtime has no special type for a transformation.
-                "SingularAttribute<Virtual, String> transformed",
-                "TemporalAttribute<Virtual, LocalDate> day", "TextAttribute<Virtual> name"),
+        // The runtime has no special type for a virtual attribute, nor for a transformation.
+        Assert.assertEquals(List.of("EmbeddableType<Virtual> class_", "SingularAttribute<Virtual, ArrayList> list",
+                "SingularAttribute<Virtual, Integer> count", "SingularAttribute<Virtual, LocalDate> day",
+                "SingularAttribute<Virtual, Long> key", "SingularAttribute<Virtual, String> name",
+                "SingularAttribute<Virtual, String> transformed"),
                 getFields(result, "org/basic/Virtual", "public static volatile "));
     }
 
