@@ -109,6 +109,7 @@ public class EntityManagerFactoryProvider {
                 EntityManagerFactoryProvider.emSetupImpls.put("", setup);
             }
             EntityManagerFactoryProvider.emSetupImpls.put(name, setup);
+            setup.joinSchemaGenerationOrder(name);
         }
     }
 
