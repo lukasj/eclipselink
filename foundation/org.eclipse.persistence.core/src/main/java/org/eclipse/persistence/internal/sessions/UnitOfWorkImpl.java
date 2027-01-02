@@ -5650,11 +5650,11 @@ public class UnitOfWorkImpl extends AbstractSession implements org.eclipse.persi
 
     /**
      * INTERNAL:
-     * Return if the object is not new and was changed by a flush before a clear().
+     * Return the attributes of an existing object that were changed by a flush before a clear().
      * @see RepeatableWriteUnitOfWork
      */
-    public boolean isWrittenBeforeClear(ClassDescriptor descriptor, Object primaryKey) {
-        return false;
+    public Set<String> getAttributesWrittenBeforeClear(ClassDescriptor descriptor, Object primaryKey) {
+        return Set.of();
     }
 
     /**

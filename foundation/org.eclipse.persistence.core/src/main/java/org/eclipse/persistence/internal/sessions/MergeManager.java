@@ -893,12 +893,14 @@ public class MergeManager {
             } else if (objectChangeSet == null) {
                 // #6, 7 - referenced objects
                 // PERF: If we have no change set and it has an original, then no merging is required, just use the original object.
-            } else if (!objectChangeSet.isNew() && objectChangeSet.hasChanges() && unitOfWork.isWrittenBeforeClear(descriptor, objectChangeSet.getId())) {
+            } else if (!objectChangeSet.isNew() && objectChangeSet.hasChanges() && !unitOfWork.getAttributesWrittenBeforeClear(descriptor, objectChangeSet.getId()).isEmpty()) {
                 // The original misses the changes of a flush before a clear(), later changes do not fit. The clone has them.
-                // Another transaction cannot have changed the row since. The original stays invalid, but some references
-                // to it do not check that. A detached clone can have changes that were never written.
+                // Only these attributes are copied, another transaction can have changed the others, for example if only
+                // a collection was written. The original stays invalid, but some references to it do not check that.
+                // A detached clone can have changes that were never written.
                 if (unitOfWork.isObjectRegistered(clone)) {
-                    objectBuilder.mergeIntoObject(original, objectChangeSet, false, clone, this, targetSession, false, false, true);
+                    objectBuilder.mergeChangesAndAttributesIntoObject(original, objectChangeSet, clone,
+                            unitOfWork.getAttributesWrittenBeforeClear(descriptor, objectChangeSet.getId()), this, targetSession);
                     updateCacheKeyProperties(unitOfWork, cacheKey, original, clone, objectChangeSet, descriptor);
                 } else {
                     objectBuilder.mergeChangesIntoObject(original, objectChangeSet, clone, this, targetSession, false, false);

@@ -96,8 +96,8 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
     /** The classes that were invalidated by the commit whose changes are being merged. */
     private transient Set<ClassDescriptor> invalidatedClasses;
 
-    /** The primary keys of the existing objects that were changed by a flush before a clear(). */
-    private transient Map<Class<?>, Set<Object>> writtenBeforeClear;
+    /** The attributes of the existing objects that were changed by a flush before a clear(), by class and primary key. */
+    private transient Map<Class<?>, Map<Object, Set<String>>> writtenBeforeClear;
 
     /**
      * Alters the behaviour of the RWUOW commit to function like the UOW with respect to Entity lifecycle
@@ -632,16 +632,29 @@ public class RepeatableWriteUnitOfWork extends UnitOfWorkImpl {
                     if (this.writtenBeforeClear == null) {
                         this.writtenBeforeClear = new HashMap<>();
                     }
-                    this.writtenBeforeClear.computeIfAbsent(changes.getKey(), key -> new HashSet<>()).add(changeSet.getId());
+                    collectChangedAttributes(changeSet, "", this.writtenBeforeClear.computeIfAbsent(changes.getKey(), key -> new HashMap<>())
+                            .computeIfAbsent(changeSet.getId(), key -> new HashSet<>()));
                 }
             }
         }
     }
 
+    /** An attribute of an embeddable is collected with its path, its other attributes may not have been written. */
+    private static void collectChangedAttributes(ObjectChangeSet changeSet, String path, Set<String> attributes) {
+        for (var change : changeSet.getChanges()) {
+            String attribute = path + change.getAttribute();
+            if (change instanceof AggregateChangeRecord record && record.getChangedObject() instanceof ObjectChangeSet changedObject && !changedObject.isNew()) {
+                collectChangedAttributes(changedObject, attribute + '.', attributes);
+            } else {
+                attributes.add(attribute);
+            }
+        }
+    }
+
     @Override
-    public boolean isWrittenBeforeClear(ClassDescriptor descriptor, Object primaryKey) {
-        Set<Object> primaryKeys = this.writtenBeforeClear == null ? null : this.writtenBeforeClear.get(descriptor.getJavaClass());
-        return primaryKeys != null && primaryKeys.contains(primaryKey);
+    public Set<String> getAttributesWrittenBeforeClear(ClassDescriptor descriptor, Object primaryKey) {
+        Map<Object, Set<String>> objects = this.writtenBeforeClear == null ? null : this.writtenBeforeClear.get(descriptor.getJavaClass());
+        return objects == null ? Set.of() : objects.getOrDefault(primaryKey, Set.of());
     }
 
     @Override

@@ -4839,6 +4839,65 @@ public class ObjectBuilder extends CoreObjectBuilder<AbstractRecord, AbstractSes
 
     /**
      * INTERNAL:
+     * Merge the changes, but take the complete value of the given attributes from the source.
+     * @param changeSet the changes, or null if only the attributes are merged
+     * @param attributes the attributes, those of an embeddable with the path to them
+     */
+    public void mergeChangesAndAttributesIntoObject(Object target, ObjectChangeSet changeSet, Object source, Set<String> attributes, MergeManager mergeManager, AbstractSession targetSession) {
+        // The attributes by the name of the mapping, an empty set is the complete value.
+        Map<String, Set<String>> nestedAttributes = new HashMap<>();
+        for (String attribute : attributes) {
+            int end = attribute.indexOf('.');
+            if (end < 0) {
+                nestedAttributes.put(attribute, Set.of());
+            } else if (!attributes.contains(attribute.substring(0, end))) {
+                nestedAttributes.computeIfAbsent(attribute.substring(0, end), key -> new HashSet<>()).add(attribute.substring(end + 1));
+            }
+        }
+        FetchGroup fetchGroup = this.descriptor.hasFetchGroupManager() ? this.descriptor.getFetchGroupManager().getObjectFetchGroup(source) : null;
+        if (fetchGroup != null && !nestedAttributes.keySet().stream().allMatch(fetchGroup::containsAttributeInternal)) {
+            // The source does not have the value, so the target must not keep its old one either.
+            mergeIntoObject(target, changeSet, false, source, mergeManager, targetSession, false, false, true);
+            return;
+        }
+        if (changeSet != null) {
+            for (var change : changeSet.getChanges()) {
+                if (!nestedAttributes.containsKey(change.getAttribute())) {
+                    getMappingForAttributeName(change.getAttribute()).mergeChangesIntoObject(target, (ChangeRecord) change, source, mergeManager, targetSession);
+                }
+            }
+        }
+        for (Map.Entry<String, Set<String>> attribute : nestedAttributes.entrySet()) {
+            DatabaseMapping mapping = getMappingForAttributeName(attribute.getKey());
+            ChangeRecord change = changeSet == null ? null : (ChangeRecord) changeSet.getChangesForAttributeNamed(attribute.getKey());
+            ObjectChangeSet nestedChangeSet = change instanceof AggregateChangeRecord record ? (ObjectChangeSet) record.getChangedObject() : null;
+            Object targetAggregate = attribute.getValue().isEmpty() ? null : mapping.getAttributeValueFromObject(target);
+            Object sourceAggregate = targetAggregate == null ? null : mapping.getAttributeValueFromObject(source);
+            // A record cannot be changed, and a new embeddable has to be taken as a whole.
+            if (sourceAggregate == null || !(mapping instanceof AggregateObjectMapping aggregateMapping) || sourceAggregate instanceof Record || targetAggregate == sourceAggregate
+                    || targetAggregate.getClass() != sourceAggregate.getClass() || (nestedChangeSet != null && nestedChangeSet.isNew())) {
+                // As for a new target, so that a relationship which the source has not read is read again by the target, too.
+                mapping.mergeIntoObject(target, true, source, mergeManager, targetSession);
+            } else {
+                aggregateMapping.getReferenceDescriptor(sourceAggregate.getClass(), mergeManager.getSession()).getObjectBuilder()
+                        .mergeChangesAndAttributesIntoObject(targetAggregate, nestedChangeSet, sourceAggregate, attribute.getValue(), mergeManager, targetSession);
+            }
+        }
+        if (this.descriptor.getEventManager().hasAnyEventListeners()) {
+            DescriptorEvent event = new DescriptorEvent(target);
+            event.setSession(mergeManager.getSession());
+            event.setOriginalObject(source);
+            event.setChangeSet(changeSet);
+            event.setEventCode(DescriptorEventManager.PostMergeEvent);
+            this.descriptor.getEventManager().executeEvent(event);
+        }
+        if (changeSet != null) {
+            this.descriptor.getCachePolicy().indexObjectInCache(changeSet, target, this.descriptor, targetSession);
+        }
+    }
+
+    /**
+     * INTERNAL:
      * Merge the contents of one object into another, this merge algorithm is dependent on the merge manager.
      * This merge also prevents the extra step of calculating the changes when it is not required.
      */
