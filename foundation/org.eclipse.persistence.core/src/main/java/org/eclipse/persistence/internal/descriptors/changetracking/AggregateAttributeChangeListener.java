@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -108,7 +108,7 @@ public class AggregateAttributeChangeListener extends AttributeChangeListener {
      * INTERNAL:
      * Let the parent keep the collections that the database has for its attribute, because the aggregate leaves it.
      */
-    public void keepOriginalCollectionsInParent(Map<String, Object> collections) {
+    public void keepOriginalCollectionsInParent(Map<Object, Object> collections) {
         this.parentListener.setOriginalCollections(this.parentAttributeName, collections);
     }
 }

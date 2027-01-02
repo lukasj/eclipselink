@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -166,6 +166,13 @@ public class DeferredChangeDetectionPolicy implements ObjectChangePolicy, java.i
      */
     @Override
     public ObjectChangeSet createObjectChangeSetThroughComparison(Object clone, Object backUp, org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet changeSet, boolean isNew, AbstractSession session, ClassDescriptor descriptor) {
+        return compare(clone, backUp, changeSet, isNew, session, descriptor, true);
+    }
+
+    /**
+     * Create an ObjectChangeSet, with or without the changes of collections.
+     */
+    final ObjectChangeSet compare(Object clone, Object backUp, org.eclipse.persistence.internal.sessions.UnitOfWorkChangeSet changeSet, boolean isNew, AbstractSession session, ClassDescriptor descriptor, boolean shouldCompareCollections) {
         ObjectBuilder builder = descriptor.getObjectBuilder();
         ObjectChangeSet changes = builder.createObjectChangeSet(clone, changeSet, isNew, true, session);
 
@@ -197,7 +204,8 @@ public class DeferredChangeDetectionPolicy implements ObjectChangePolicy, java.i
             }
             for (int index = 0; index < mappingsSize; index++) {
                 DatabaseMapping mapping = mappings.get(index);
-                if ((fetchGroup == null) || fetchGroup.containsAttributeInternal(mapping.getAttributeName())) {
+                if ((shouldCompareCollections || !mapping.isCollectionMapping() || mapping.isAggregateCollectionMapping())
+                        && ((fetchGroup == null) || fetchGroup.containsAttributeInternal(mapping.getAttributeName()))) {
                     changes.addChange(mapping.compareForChange(clone, backUp, changes, session));
                 }
             }

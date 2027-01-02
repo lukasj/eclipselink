@@ -18,6 +18,7 @@ package org.eclipse.persistence.descriptors.changetracking;
 import org.eclipse.persistence.descriptors.ClassDescriptor;
 import org.eclipse.persistence.descriptors.FetchGroupManager;
 import org.eclipse.persistence.exceptions.DescriptorException;
+import org.eclipse.persistence.indirection.IndirectCollection;
 import org.eclipse.persistence.internal.descriptors.ObjectBuilder;
 import org.eclipse.persistence.internal.descriptors.changetracking.AggregateObjectChangeListener;
 import org.eclipse.persistence.internal.descriptors.changetracking.AttributeChangeListener;
@@ -170,6 +171,11 @@ public class ObjectChangeTrackingPolicy extends DeferredChangeDetectionPolicy {
                             continue;
                         }
                         AttributeChangeListener.trackCollection(collection, mapping.getAttributeName(), listener);
+                        if (collection instanceof IndirectCollection<?, ?> indirectCollection) {
+                            // PERF: That is all the mapping does for it.
+                            indirectCollection.clearDeferredChanges();
+                            continue;
+                        }
                     }
                     mapping.setChangeListener(aggregate, listener, uow);
                 }

@@ -2104,13 +2104,15 @@ public class AggregateObjectMapping extends AggregateMapping implements Relation
 
     /**
      * The owner tracks its attributes and is not compared, so it needs the changed attributes of the aggregate, too.
-     * Knowing that something has changed is not enough, and nothing would start a comparison of the aggregate.
+     * Knowing that something has changed is not enough, and nothing would start a comparison of the aggregate. Values that
+     * can change without an event are written together with any other change, see addValuesWithoutEvents.
      */
     private static void trackAttributes(ClassDescriptor aggregate, AbstractSession session) {
         ObjectChangePolicy policy = aggregate.getObjectChangePolicy();
         if (policy.getClass().equals(ObjectChangeTrackingPolicy.class) || policy.getClass().equals(DeferredChangeDetectionPolicy.class)
                 && List.of(aggregate.getJavaClass().getInterfaces()).contains(PersistenceWeavedChangeTracking.class)
-                && aggregate.supportsChangeTracking(session.getProject())) {
+                && aggregate.getMappings().stream().allMatch(mapping -> mapping.isChangeTrackingSupported(session.getProject())
+                        || AggregateMapping.isMutableValue(mapping) || mapping.isAggregateObjectMapping())) {
             aggregate.setObjectChangePolicy(new AttributeChangeTrackingPolicy());
         }
     }

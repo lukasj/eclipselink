@@ -56,6 +56,15 @@ final class RecordChanges {
     }
 
     /**
+     * Copy an embeddable with the collections that the database has, also if it is not a record.
+     *
+     * @param owner the changes that have the ones of the collections, or null
+     */
+    static Object copyOriginal(Object value, AggregateMapping mapping, ObjectChangeSet owner, UnitOfWorkImpl uow) {
+        return value == null || value instanceof Record ? copyOriginal(value, mapping.getReferenceDescriptor(), owner, uow) : copyComponent(mapping, value, null, uow);
+    }
+
+    /**
      * @param original the copy that exists already, or null
      */
     private static void collectCopies(Object record, Object original, ClassDescriptor descriptor, Map<Object, Object> copies, UnitOfWorkChangeSet changes, UnitOfWorkImpl uow) {
@@ -236,12 +245,12 @@ final class RecordChanges {
     }
 
     /** Collections are only compared, and what is not loaded has not changed. */
-    private static boolean isWritten(DatabaseMapping mapping, Object component) {
+    static boolean isWritten(DatabaseMapping mapping, Object component) {
         return mapping.isAbstractDirectMapping() || mapping.isTransformationMapping()
                 || mapping instanceof ObjectReferenceMapping reference && RecordMerger.isLoaded(reference, component);
     }
 
-    private static ObjectChangeSet getNestedChanges(AggregateMapping mapping, Object component, AggregateChangeRecord record, ObjectChangeSet owner, UnitOfWorkImpl uow) {
+    static ObjectChangeSet getNestedChanges(AggregateMapping mapping, Object component, AggregateChangeRecord record, ObjectChangeSet owner, UnitOfWorkImpl uow) {
         if (record != null) {
             return (ObjectChangeSet) record.getChangedObject();
         }

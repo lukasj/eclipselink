@@ -32,12 +32,14 @@ import java.util.function.BiConsumer;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.function.Supplier;
+import java.util.stream.Stream;
 
 import jakarta.persistence.Access;
 import jakarta.persistence.AccessType;
 import jakarta.persistence.AssociationOverride;
 import jakarta.persistence.AttributeOverride;
 import jakarta.persistence.CascadeType;
+import jakarta.persistence.CollectionTable;
 import jakarta.persistence.Column;
 import jakarta.persistence.ElementCollection;
 import jakarta.persistence.Embeddable;
@@ -86,8 +88,10 @@ import org.junit.Test;
 import org.junit.runner.RunWith;
 
 import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertFalse;
 import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import static org.junit.Assume.assumeTrue;
 
 /**
@@ -871,7 +875,7 @@ public class TestEmbeddableCollectionChanges {
         }
     }
 
-    /** With the customizer, the date can change without an event, so this embeddable cannot track its changes. */
+    /** With the customizer, the date can change without an event. */
     @Embeddable
     @Access(AccessType.FIELD)
     public static class Dated {
@@ -1014,6 +1018,326 @@ public class TestEmbeddableCollectionChanges {
         @Embedded
         private DeferredText content = new DeferredText();
     }
+
+    /** It has the same collections as its embeddable. */
+    @Entity(name = "EmbColArchive")
+    @Access(AccessType.FIELD)
+    public static class Archive {
+        @Id
+        private long id = 1;
+        @Embedded
+        private Section section = new Section("a", "b");
+        @ElementCollection
+        private List<String> oldList = new ArrayList<>(List.of("x", "y"));
+        @ElementCollection
+        @OrderColumn
+        private List<String> oldOrdered = new ArrayList<>(List.of("x", "y"));
+        @ElementCollection
+        private Set<String> oldSet = new HashSet<>(Set.of("x", "y"));
+        @ElementCollection
+        private Map<String, String> oldMap = new HashMap<>(Map.of("x", "x", "y", "y"));
+
+        void setSection(Section value) {
+            section = value;
+        }
+
+        void setOld(Section value) {
+            oldList = value.list;
+            oldOrdered = value.ordered;
+            oldSet = value.distinctValues;
+            oldMap = value.map;
+        }
+
+        /** Return the collections without copying them. */
+        Section getOld() {
+            Section section = new Section();
+            section.list = oldList;
+            section.ordered = oldOrdered;
+            section.distinctValues = oldSet;
+            section.map = oldMap;
+            return section;
+        }
+
+        @Override
+        public String toString() {
+            return section + " " + getOld();
+        }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Section {
+        @ElementCollection
+        private List<String> list;
+        @ElementCollection
+        @OrderColumn
+        private List<String> ordered;
+        @ElementCollection
+        private Set<String> distinctValues;
+        @ElementCollection
+        private Map<String, String> map;
+
+        public Section() {
+            this(new String[0]);
+        }
+
+        Section(String... values) {
+            clear();
+            list.addAll(List.of(values));
+            ordered.addAll(List.of(values));
+            distinctValues.addAll(List.of(values));
+            Stream.of(values).forEach(value -> map.put(value, value));
+        }
+
+        void clear() {
+            list = new ArrayList<>();
+            ordered = new ArrayList<>();
+            distinctValues = new HashSet<>();
+            map = new HashMap<>();
+        }
+
+        void setAll(Section value) {
+            list = value.list;
+            ordered = value.ordered;
+            distinctValues = value.distinctValues;
+            map = value.map;
+        }
+
+        /** Return the collections without copying them. */
+        Section share() {
+            Section section = new Section();
+            section.setAll(this);
+            return section;
+        }
+
+        /** Add one value in front, and remove another one. */
+        void edit(String added, String removed) {
+            list.add(added);
+            list.remove(removed);
+            ordered.add(0, added);
+            ordered.remove(removed);
+            distinctValues.add(added);
+            distinctValues.remove(removed);
+            map.put(added, added);
+            map.remove(removed);
+        }
+
+        @Override
+        public String toString() {
+            return new TreeSet<>(list) + "" + new ArrayList<>(ordered) + new TreeSet<>(distinctValues) + new TreeMap<>(map).keySet();
+        }
+    }
+
+    @Entity(name = "EmbColBook")
+    @Access(AccessType.FIELD)
+    public static class Book {
+        @Id
+        private long id = 1;
+        @Embedded
+        private Pages pages = new Pages(new MoreCodes("a", new ArrayList<>(List.of("a", "b"))), new Remark());
+
+        void setPages(Pages value) {
+            pages = value;
+        }
+    }
+
+    /** It has a record and an embeddable that does not track its changes. */
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Pages {
+        @Embedded
+        private MoreCodes codes;
+        @Embedded
+        private Remark remark;
+
+        public Pages() {
+        }
+
+        Pages(MoreCodes codes, Remark remark) {
+            this.codes = codes;
+            this.remark = remark;
+        }
+
+        @Override
+        public String toString() {
+            return codes.moreCode() + new TreeSet<>(codes.moreValues()) + remark.text + new TreeSet<>(remark.words);
+        }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    @ChangeTracking(ChangeTrackingType.DEFERRED)
+    public static class Remark {
+        private String text = "text";
+        @ElementCollection
+        private List<String> words = new ArrayList<>(List.of("a", "b"));
+    }
+
+    @Entity(name = "EmbColCard")
+    @Access(AccessType.FIELD)
+    public static class Card {
+        @Id
+        private long id = 1;
+        @Embedded
+        private Content content = new TextContent("text", "a", "b");
+
+        void setContent(Content value) {
+            content = value;
+        }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Content {
+        private String title = "title";
+    }
+
+    /** The attributes have the same names as in the other subclass, but other types or tables. */
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class TextContent extends Content {
+        private String details;
+        @ElementCollection
+        @CollectionTable(name = "EMBCOL_NOTE", joinColumns = @JoinColumn(name = "CARD_ID", referencedColumnName = "ID"))
+        @Column(name = "NOTE")
+        private List<String> notes = new ArrayList<>();
+        @ElementCollection
+        @CollectionTable(name = "EMBCOL_TEXT_LINE", joinColumns = @JoinColumn(name = "CARD_ID", referencedColumnName = "ID"))
+        @Column(name = "NOTE")
+        private List<String> extras = new ArrayList<>();
+
+        public TextContent() {
+        }
+
+        TextContent(String details, String... values) {
+            this.details = details;
+            notes.addAll(List.of(values));
+            extras.addAll(List.of(values));
+        }
+
+        @Override
+        public String toString() {
+            return details + new TreeSet<>(notes) + new TreeSet<>(extras);
+        }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class CaptionContent extends Content {
+        @Embedded
+        private Caption details;
+        @ElementCollection
+        @CollectionTable(name = "EMBCOL_NOTE", joinColumns = @JoinColumn(name = "CARD_ID", referencedColumnName = "ID"))
+        @Column(name = "NOTE")
+        private Set<String> notes = new HashSet<>();
+        @ElementCollection
+        @CollectionTable(name = "EMBCOL_CAPTION_LINE", joinColumns = @JoinColumn(name = "CARD_ID", referencedColumnName = "ID"))
+        @Column(name = "NOTE")
+        private List<String> extras = new ArrayList<>();
+
+        public CaptionContent() {
+        }
+
+        CaptionContent(String caption, String... values) {
+            details = new Caption();
+            details.caption = caption;
+            notes.addAll(List.of(values));
+            extras.addAll(List.of(values));
+        }
+
+        @Override
+        public String toString() {
+            return details.caption + new TreeSet<>(notes) + new TreeSet<>(extras);
+        }
+    }
+
+    @Embeddable
+    @Access(AccessType.FIELD)
+    public static class Caption {
+        private String caption;
+    }
+
+    /** These three create the tables, that is not done for a subclass of an embeddable. */
+    @Entity(name = "EmbColNote")
+    @Table(name = "EMBCOL_NOTE")
+    public static class Note {
+        @Id
+        @Column(name = "NOTE")
+        private String note;
+        @Column(name = "CARD_ID")
+        private long card;
+    }
+
+    @Entity(name = "EmbColTextLine")
+    @Table(name = "EMBCOL_TEXT_LINE")
+    public static class TextLine {
+        @Id
+        @Column(name = "NOTE")
+        private String note;
+        @Column(name = "CARD_ID")
+        private long card;
+    }
+
+    @Entity(name = "EmbColCaptionLine")
+    @Table(name = "EMBCOL_CAPTION_LINE")
+    public static class CaptionLine {
+        @Id
+        @Column(name = "NOTE")
+        private String note;
+        @Column(name = "CARD_ID")
+        private long card;
+    }
+
+    /** The join columns need entities that have the subclasses themselves. */
+    @Entity(name = "EmbColTextOwner")
+    @Access(AccessType.FIELD)
+    public static class TextOwner {
+        @Id
+        private long id;
+        @Embedded
+        private TextContent text;
+    }
+
+    @Entity(name = "EmbColCaptionOwner")
+    @Access(AccessType.FIELD)
+    public static class CaptionOwner {
+        @Id
+        private long id;
+        @Embedded
+        private CaptionContent caption;
+    }
+
+    public static class ContentCustomizer implements SessionCustomizer {
+        @Override
+        public void customize(Session session) {
+            session.getDescriptor(TextOwner.class).removeMappingForAttributeName("text");
+            session.getDescriptor(CaptionOwner.class).removeMappingForAttributeName("caption");
+            ClassDescriptor parent = session.getDescriptor(Content.class);
+            parent.descriptorIsAggregate();
+            parent.getInheritancePolicy().setClassIndicatorFieldName("KIND");
+            for (Class<?> type : List.of(Content.class, TextContent.class, CaptionContent.class)) {
+                parent.getInheritancePolicy().addClassIndicator(type, type.getSimpleName());
+                if (type != Content.class) {
+                    ClassDescriptor child = session.getDescriptor(type);
+                    child.getInheritancePolicy().setParentClass(Content.class);
+                    child.removeMappingForAttributeName("title");
+                }
+            }
+        }
+    }
+
+    @Emf(name = "archiveEmf", createTables = DDLGen.DROP_CREATE, classes = {Archive.class, Section.class})
+    private EntityManagerFactory archiveEmf;
+
+    @Emf(name = "bookEmf", createTables = DDLGen.DROP_CREATE, classes = {Book.class, Pages.class, MoreCodes.class, Remark.class})
+    private EntityManagerFactory bookEmf;
+
+    @Emf(name = "cardEmf", createTables = DDLGen.DROP_CREATE,
+            classes = {Card.class, Content.class, TextContent.class, CaptionContent.class, Caption.class, Note.class, TextLine.class, CaptionLine.class,
+                    TextOwner.class, CaptionOwner.class},
+            properties = @Property(name = PersistenceUnitProperties.SESSION_CUSTOMIZER,
+                    value = "org.eclipse.persistence.jpa.test.mapping.TestEmbeddableCollectionChanges$ContentCustomizer"))
+    private EntityManagerFactory cardEmf;
 
     @Emf(name = "wrappedEmf", createTables = DDLGen.DROP_CREATE, classes = {Wrapped.class, Wrapper.class, DeferredText.class})
     private EntityManagerFactory wrappedEmf;
@@ -2198,15 +2522,193 @@ public class TestEmbeddableCollectionChanges {
     }
 
     @Test
-    public void testChangeMutableValueOfUntrackedEmbeddable() {
-        create(datedEmf, new DatedOwner());
-        inTransaction(datedEmf, em -> {
-            Dated dated = em.find(DatedOwner.class, 1L).box.dated;
+    public void testChangeMutableValueTogetherWithText() {
+        verifyDated((em, dated) -> {
             dated.date.setTime(1000);
             dated.setLabel("new");
+        }, "new 1000");
+        verifyDated((em, dated) -> {
+            dated.setLabel("first");
+            dated.date.setTime(1000);
+            dated.setLabel("new");
+            dated.date.setTime(2000);
+        }, "new 2000");
+        verifyDated((em, dated) -> {
+            dated.date.setTime(1000);
+            dated.setLabel("first");
+            em.flush();
+            dated.date.setTime(2000);
+            dated.setLabel("new");
+        }, "new 2000");
+    }
+
+    private void verifyDated(BiConsumer<EntityManager, Dated> change, String expected) {
+        create(datedEmf, new DatedOwner());
+        inTransaction(datedEmf, em -> change.accept(em, em.find(DatedOwner.class, 1L).box.dated));
+        verifyState(datedEmf, expected, em -> {
+            Dated dated = em.find(DatedOwner.class, 1L).box.dated;
+            return dated.label + " " + dated.date.getTime();
         });
-        datedEmf.getCache().evictAll();
-        inTransaction(datedEmf, em -> assertEquals(1000, em.find(DatedOwner.class, 1L).box.dated.date.getTime()));
+    }
+
+    @Test
+    public void testMoveChangedCollectionsToEntity() {
+        // Changed before they leave the embeddable, in between, or both, also if the whole embeddable is replaced.
+        verifyArchive(archive -> {
+            Section moved = archive.section.share();
+            moved.edit("n", "a");
+            archive.section.clear();
+            archive.setOld(moved);
+        }, "[][][][] [b, n][n, b][b, n][b, n]");
+        verifyArchive(archive -> {
+            Section moved = archive.section.share();
+            archive.section.clear();
+            moved.edit("n", "a");
+            archive.setOld(moved);
+        }, "[][][][] [b, n][n, b][b, n][b, n]");
+        verifyArchive(archive -> {
+            Section previous = archive.section;
+            previous.edit("m", "a");
+            archive.setSection(new Section("c"));
+            previous.edit("n", "b");
+            archive.setOld(previous);
+        }, "[c][c][c][c] [m, n][n, m][m, n][m, n]");
+    }
+
+    @Test
+    public void testMoveChangedCollectionsToEmbeddable() {
+        verifyArchive(archive -> {
+            Section moved = archive.getOld();
+            moved.edit("n", "x");
+            archive.setOld(new Section());
+            archive.section.setAll(moved);
+        }, "[n, y][n, y][n, y][n, y] [][][][]");
+    }
+
+    @Test
+    public void testSetChangedCollectionsAgain() {
+        verifyArchive(archive -> {
+            Section previous = archive.section.share();
+            previous.edit("m", "a");
+            archive.section.clear();
+            previous.edit("n", "b");
+            archive.section.setAll(previous);
+        }, "[m, n][n, m][m, n][m, n] [x, y][x, y][x, y][x, y]");
+    }
+
+    @Test
+    public void testRetainAll() {
+        verifyArchive(archive -> {
+            archive.section.ordered.addAll(List.of("c", "a", "d"));
+            assertTrue(archive.section.ordered.retainAll(List.of("a", "d")));
+            assertTrue(archive.section.list.retainAll(List.of("b")));
+            assertTrue(archive.oldOrdered.retainAll(List.of()));
+            assertFalse(archive.oldList.retainAll(List.of("x", "y")));
+        }, "[b][a, a, d][a, b][a, b] [x, y][][x, y][x, y]");
+    }
+
+    private void verifyArchive(Consumer<Archive> change, String expected) {
+        create(archiveEmf, new Archive());
+        archiveEmf.getCache().evictAll();
+        inTransaction(archiveEmf, em -> change.accept(em.find(Archive.class, 1L)));
+        verifyState(archiveEmf, expected, em -> em.find(Archive.class, 1L).toString());
+    }
+
+    @Test
+    public void testUseListOfRecordAgain() {
+        verifyBook((book, previous) -> {
+            previous.codes.moreValues().add("m");
+            book.setPages(null);
+            previous.codes.moreValues().add("n");
+            previous.codes.moreValues().remove("a");
+            book.setPages(new Pages(new MoreCodes("c", previous.codes.moreValues()), previous.remark));
+            previous.codes.moreValues().remove("b");
+        }, "c[m, n]text[a, b]");
+        verifyBook((book, previous) -> {
+            book.setPages(null);
+            previous.codes.moreValues().add("n");
+            book.setPages(new Pages(previous.codes, previous.remark));
+        }, "a[a, b, n]text[a, b]");
+    }
+
+    @Test
+    public void testUseUntrackedEmbeddableAgain() {
+        verifyBook((book, previous) -> {
+            previous.remark.text = "new";
+            book.setPages(null);
+            previous.remark.words.add("n");
+            previous.remark.words.remove("a");
+            book.setPages(new Pages(previous.codes, previous.remark));
+        }, "a[a, b]new[b, n]");
+        verifyBook((book, previous) -> {
+            book.setPages(null);
+            previous.remark.words.add("n");
+            Remark remark = new Remark();
+            remark.words = previous.remark.words;
+            book.setPages(new Pages(previous.codes, remark));
+        }, "a[a, b]text[a, b, n]");
+    }
+
+    private void verifyBook(BiConsumer<Book, Pages> change, String expected) {
+        create(bookEmf, new Book());
+        bookEmf.getCache().evictAll();
+        inTransaction(bookEmf, em -> {
+            Book book = em.find(Book.class, 1L);
+            change.accept(book, book.pages);
+        });
+        verifyState(bookEmf, expected, em -> em.find(Book.class, 1L).pages.toString());
+    }
+
+    /** The text has changed while the embeddable was in another entity. */
+    @Test
+    public void testReplaceEmbeddableAfterChangeInOtherEntity() {
+        create(nestedEmf, new Nested());
+        inTransaction(nestedEmf, em -> em.persist(new Nested(2)));
+        inTransaction(nestedEmf, em -> {
+            Nested first = em.find(Nested.class, 1L);
+            Nested second = em.find(Nested.class, 2L);
+            Inner inner = first.getInner();
+            Inner other = second.getInner();
+            first.setNestedInner(other);
+            second.setNestedInner(inner);
+            inner.setText("new");
+            first.setNestedInner(inner);
+            second.setNestedInner(other);
+            Inner copy = Inner.sharing(inner);
+            copy.setText("new");
+            first.setNestedInner(copy);
+        });
+        verifyState(nestedEmf, "new text", em -> em.find(Nested.class, 1L).getInner().text + " " + em.find(Nested.class, 2L).getInner().text);
+    }
+
+    @Test
+    public void testChangeClassWithSameAttributeNames() {
+        verifyCard(card -> card.setContent(new CaptionContent("new", "b", "c")), "new[b, c][b, c]");
+        verifyCard(card -> {
+            card.setContent(null);
+            card.setContent(new CaptionContent("new", "b", "c"));
+        }, "new[b, c][b, c]");
+        verifyCard(card -> {
+            Content previous = card.content;
+            card.setContent(new CaptionContent("new", "c"));
+            card.setContent(previous);
+        }, "text[a, b][a, b]");
+    }
+
+    private void verifyCard(Consumer<Card> change, String expected) {
+        delete(cardEmf, "EmbColNote");
+        delete(cardEmf, "EmbColTextLine");
+        delete(cardEmf, "EmbColCaptionLine");
+        create(cardEmf, new Card());
+        inTransaction(cardEmf, em -> change.accept(em.find(Card.class, 1L)));
+        verifyState(cardEmf, expected, em -> em.find(Card.class, 1L).content.toString());
+        inTransaction(cardEmf, em -> assertEquals("title", em.find(Card.class, 1L).content.title));
+    }
+
+    private static void verifyState(EntityManagerFactory emf, String expected, Function<EntityManager, String> state) {
+        inTransaction(emf, em -> assertEquals("cache", expected, state.apply(em)));
+        emf.getCache().evictAll();
+        inTransaction(emf, em -> assertEquals("database", expected, state.apply(em)));
     }
 
     /** The lists of the records move to the other entity, also if nothing has loaded them. */
@@ -2562,6 +3064,9 @@ public class TestEmbeddableCollectionChanges {
         delete(taggedEmf, "EmbColTagged");
         delete(taggedEmf, "EmbColMark");
         delete(datedEmf, "EmbColDated");
+        delete(archiveEmf, "EmbColArchive");
+        delete(bookEmf, "EmbColBook");
+        delete(cardEmf, "EmbColCard");
         delete(shapeEmf, "EmbColBox");
         // A failed test can leave items without an owner.
         delete(directEmf, "EmbColItem");

@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -117,6 +117,14 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
     }
 
     /**
+     * INTERNAL:
+     * Compare a new aggregate with the previous one, or with nothing. The changes of the collections are missing.
+     */
+    public ObjectChangeSet createAggregateChangeSetWithoutCollections(Object aggregate, Object previous, UnitOfWorkChangeSet changeSet, AbstractSession session, ClassDescriptor descriptor) {
+        return compare(aggregate, previous, changeSet, previous == null, session, descriptor, false);
+    }
+
+    /**
      * Calculate the changes of replaced collections, also of those in embeddables.
      */
     private static void calculateDeferredChanges(ObjectChangeSet changes, ClassDescriptor descriptor, AbstractSession session) {
@@ -137,6 +145,9 @@ public class AttributeChangeTrackingPolicy extends ObjectChangeTrackingPolicy {
             if (record instanceof AggregateChangeRecord aggregateRecord
                     && aggregateRecord.getChangedObject() instanceof ObjectChangeSet aggregateChanges) {
                 calculateDeferredChanges(aggregateChanges, aggregateChanges.getDescriptor(), session);
+                if (!aggregateChanges.getChanges().isEmpty()) {
+                    AggregateMapping.addValuesWithoutEvents(aggregateChanges, (UnitOfWorkImpl)session);
+                }
             }
         }
     }

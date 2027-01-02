@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2023 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -54,7 +54,7 @@ public class AttributeChangeListener extends ObjectChangeListener {
     protected org.eclipse.persistence.internal.sessions.ObjectChangeSet objectChangeSet;
     protected Object owner;
     /** The collections that the database has for aggregates which are not in this object any more, by attribute name. */
-    private transient Map<String, Map<String, Object>> originalCollections;
+    private transient Map<String, Map<Object, Object>> originalCollections;
 
     /**
      * INTERNAL:
@@ -242,7 +242,7 @@ public class AttributeChangeListener extends ObjectChangeListener {
      * Keep the collections that the database has for an aggregate. The aggregate leaves this object, and its own changes
      * can belong to another object from now on.
      */
-    public void setOriginalCollections(String attributeName, Map<String, Object> collections) {
+    public void setOriginalCollections(String attributeName, Map<Object, Object> collections) {
         if (this.originalCollections == null) {
             if (collections == null) {
                 return;
@@ -256,7 +256,7 @@ public class AttributeChangeListener extends ObjectChangeListener {
      * INTERNAL:
      * Return the collections that the database has for an aggregate that left this object, or null.
      */
-    public Map<String, Object> getOriginalCollections(String attributeName) {
+    public Map<Object, Object> getOriginalCollections(String attributeName) {
         return this.originalCollections == null ? null : this.originalCollections.get(attributeName);
     }
 

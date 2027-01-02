@@ -116,6 +116,7 @@ import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 
 /**
@@ -630,6 +631,9 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
             return;
         }
         ContainerPolicy cp = getContainerPolicy();
+        if (!changeRecord.getOwner().isNew() && hasSameElements(oldCollection, newCollection, cp, session)) {
+            return;
+        }
         int numberOfNewNulls = 0;
 
         HashMap originalKeyValues = new HashMap(10);
@@ -713,6 +717,23 @@ public class DirectCollectionMapping extends CollectionMapping implements Relati
                 ((DirectCollectionChangeRecord)changeRecord).addRemoveChange(null, numberOfNewNulls);
             }
         }
+    }
+
+    /**
+     * PERF: Return whether both collections have the same elements in the same order, which needs no lookup tables.
+     */
+    private static boolean hasSameElements(Object first, Object second, ContainerPolicy policy, AbstractSession session) {
+        if (first == null || second == null) {
+            return first == second;
+        }
+        Object firstIterator = policy.iteratorFor(first);
+        Object secondIterator = policy.iteratorFor(second);
+        while (policy.hasNext(firstIterator) && policy.hasNext(secondIterator)) {
+            if (!Objects.equals(policy.next(firstIterator, session), policy.next(secondIterator, session))) {
+                return false;
+            }
+        }
+        return !policy.hasNext(firstIterator) && !policy.hasNext(secondIterator);
     }
 
     /**

@@ -1,6 +1,6 @@
 /*
  * Copyright (c) 1998, 2021 Oracle and/or its affiliates. All rights reserved.
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -202,12 +202,9 @@ public abstract class DeferrableChangeRecord extends ChangeRecord {
            this.setOriginalCollection(null);
            return;
        }
-       if(currentCollection instanceof IndirectCollection) {
-           // to avoid raising event when we add/remove elements from this collection later in this method.
-           setOriginalCollection(((IndirectCollection)currentCollection).getDelegateObject());
-       } else {
-           setOriginalCollection(currentCollection);
-       }
+       // The application can still use the collection, for example in another attribute. So it must not change here, and
+       // its later changes are not part of the original state.
+       setOriginalCollection(copyCollection(delegateOf(currentCollection), session));
        internalRecreateOriginalCollection(this.originalCollection, session);
        clearChanges();
     }
