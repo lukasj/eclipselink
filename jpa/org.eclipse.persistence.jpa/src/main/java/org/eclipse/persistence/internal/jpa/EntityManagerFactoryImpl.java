@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation.
  * Copyright (c) 2011, 2026 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -632,7 +632,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
                     }
                     // A factory in use stays on its old version if only a refused factory needed another one.
                     if (storedImpl != null && !(storedImpl.isCreatedAfterRefusal() && delegate.session != null)) {
-                        delegate = new EntityManagerFactoryDelegate(storedImpl, delegate.getProperties(), delegate, Map.of());
+                        delegate = new EntityManagerFactoryDelegate(storedImpl, delegate.getProperties(), delegate, null);
                     }
                 }
             }
@@ -672,7 +672,7 @@ public class EntityManagerFactoryImpl implements EntityManagerFactory, Persisten
                     currentSetupImpl.setIsCreatedAfterRefusal();
                 }
             }
-            delegate = new EntityManagerFactoryDelegate(currentSetupImpl, oldDelegate.getProperties(), oldDelegate, Map.of());
+            delegate = new EntityManagerFactoryDelegate(currentSetupImpl, oldDelegate.getProperties(), oldDelegate, null);
         }
         return delegate;
     }

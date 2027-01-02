@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
  * terms of the Eclipse Public License v. 2.0 which is available at
@@ -327,6 +327,226 @@ public class TestRefreshMetadataSchemaGeneration {
             refused.createEntityManager().close();
             factory.createEntityManager().close();
             assertEquals(1, countRows());
+        }
+    }
+
+    @Test
+    public void factoryInUseKeepsTheRowsOfTheNewVersion() throws SQLException {
+        for (Map<String, Object> properties : CREATING_PROPERTIES) {
+            execute("DROP TABLE IF EXISTS REFRESHED_ROW");
+            execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+            try (EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of()); EntityManagerFactoryImpl inUse = createLazyFactory(properties)) {
+                inUse.createEntityManager().close();
+                refreshing.refreshMetadata(null);
+                insertRow(refreshing);
+                inUse.createEntityManager().close();
+                assertSame(refreshing.getDatabaseSession(), inUse.getDatabaseSession());
+                assertEquals(properties.toString(), 1, countRows());
+            }
+        }
+    }
+
+    @Test
+    public void factoryInUseDoesNotRunItsLoadScriptAgain() throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER)");
+        try (EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of());
+                EntityManagerFactoryImpl inUse = createLazyFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE,
+                        new RepeatableScript("INSERT INTO REFRESHED_ROW VALUES (2)")))) {
+            inUse.createEntityManager().close();
+            refreshing.refreshMetadata(null);
+            insertRow(refreshing);
+            inUse.createEntityManager().close();
+            assertEquals(2, countRows());
+        }
+    }
+
+    @Test
+    public void unusedFactoryGeneratesTheSchemaOfTheNewVersion() throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of()); EntityManagerFactoryImpl unused = createLazyFactory(DROP_AND_CREATE)) {
+            refreshing.refreshMetadata(null);
+            insertRow(refreshing);
+            unused.createEntityManager().close();
+            assertEquals(0, countRows());
+        }
+    }
+
+    @Test
+    public void factoryInUseGeneratesTheSchemaIfItIsTheFirstToUseTheNewVersion() throws SQLException {
+        try (EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of()); EntityManagerFactoryImpl inUse = createLazyFactory(CREATE)) {
+            inUse.createEntityManager().close();
+            refreshing.refreshMetadata(null);
+            execute("DROP TABLE REFRESHED_ROW");
+            insertRow(inUse);
+            assertEquals(1, countRows());
+        }
+    }
+
+    /** Another factory without schema generation is the first one that uses the new version. */
+    @Test
+    public void factoryInUseCreatesTheMissingTablesOfTheNewVersion() throws SQLException {
+        List<Map<String, Object>> creatingProperties = new ArrayList<>(CREATING_PROPERTIES);
+        // Its script must not run again.
+        creatingProperties.remove(CREATE_SCRIPT);
+        creatingProperties.add(Map.of(
+                PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, new RepeatableScript("INSERT INTO REFRESHED_ROW VALUES (2)")));
+        Map<String, Object> withoutOutput = Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE,
+                PersistenceUnitProperties.DDL_GENERATION_MODE, PersistenceUnitProperties.NONE);
+        for (Map<String, Object> refreshProperties : List.of(NO_SCHEMA_GENERATION, withoutOutput)) {
+            for (Map<String, Object> properties : creatingProperties) {
+                try (EntityManagerFactoryImpl inUse = createLazyFactory(properties); EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of())) {
+                    inUse.createEntityManager().close();
+                    execute("DROP TABLE REFRESHED_ROW");
+                    refreshing.refreshMetadata(refreshProperties);
+                    refreshing.createEntityManager().close();
+                    insertRow(inUse);
+                    assertEquals(properties + ", " + refreshProperties, 1, countRows());
+                }
+                execute("DROP TABLE REFRESHED_ROW");
+            }
+        }
+    }
+
+    /** Only the other factory has used the new version, and it does not write the script. */
+    @Test
+    public void factoryInUseWritesItsScriptForTheNewVersion() throws SQLException, IOException {
+        for (String mode : List.of(PersistenceUnitProperties.DDL_SQL_SCRIPT_GENERATION, PersistenceUnitProperties.DDL_BOTH_GENERATION)) {
+            execute("DROP TABLE IF EXISTS REFRESHED_ROW");
+            execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+            Path script = folder.getRoot().toPath().resolve(mode + ".sql");
+            Map<String, Object> properties = Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE,
+                    PersistenceUnitProperties.DDL_GENERATION_MODE, mode,
+                    PersistenceUnitProperties.APP_LOCATION, folder.getRoot().getPath(),
+                    PersistenceUnitProperties.CREATE_JDBC_DDL_FILE, mode + ".sql",
+                    PersistenceUnitProperties.DROP_JDBC_DDL_FILE, mode + "-drop.sql");
+            try (EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of()); EntityManagerFactoryImpl inUse = createLazyFactory(properties)) {
+                inUse.createEntityManager().close();
+                refreshing.refreshMetadata(NO_SCHEMA_GENERATION);
+                insertRow(refreshing);
+                Files.delete(script);
+                inUse.createEntityManager().close();
+                assertTrue(mode, Files.readString(script).contains("CREATE TABLE REFRESHED_ROW"));
+                assertEquals(mode, 1, countRows());
+            }
+        }
+    }
+
+    @Test
+    public void factoryInUseValidatesTheSchemaOfTheNewVersion() throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of());
+                EntityManagerFactoryImpl inUse = createLazyFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_VALIDATE_ACTION))) {
+            inUse.createEntityManager().close();
+            refreshing.refreshMetadata(null);
+            refreshing.createEntityManager().close();
+            execute("DROP TABLE REFRESHED_ROW");
+            Throwable failure = assertThrows(PersistenceException.class, inUse::createEntityManager);
+            assertTrue(failure.toString(), failure.getCause() instanceof SchemaValidationException);
+        }
+    }
+
+    @Test
+    public void factoryInUseNeitherDropsTablesNorRunsScriptsInLaterVersions() throws SQLException {
+        for (Map<String, Object> properties : List.<Map<String, Object>>of(DROP, DROP_AND_CREATE,
+                Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_ONLY),
+                Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_ACTION,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SOURCE, PersistenceUnitProperties.SCHEMA_GENERATION_METADATA_THEN_SCRIPT_SOURCE,
+                        PersistenceUnitProperties.SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, new RepeatableScript("DELETE FROM REFRESHED_ROW")))) {
+            try (EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of()); EntityManagerFactoryImpl inUse = createLazyFactory(properties)) {
+                inUse.createEntityManager().close();
+                execute("DROP TABLE IF EXISTS REFRESHED_ROW");
+                execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+                for (int version = 2; version < 4; version++) {
+                    refreshing.refreshMetadata(NO_SCHEMA_GENERATION);
+                    refreshing.createEntityManager().close();
+                    execute("DELETE FROM REFRESHED_ROW");
+                    insertRow(refreshing);
+                    inUse.createEntityManager().close();
+                    assertSame(refreshing.getDatabaseSession(), inUse.getDatabaseSession());
+                    assertEquals(properties + ", version " + version, 1, countRows());
+                }
+            }
+        }
+    }
+
+    @Test
+    public void factoryInUseCreatesNoTablesWithoutSchemaGeneration() throws SQLException {
+        for (String action : List.of(PersistenceUnitProperties.NONE, "NONE", PersistenceUnitProperties.DROP_ONLY, "unknown")) {
+            try (EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of());
+                    EntityManagerFactoryImpl inUse = createLazyFactory(Map.of(PersistenceUnitProperties.DDL_GENERATION, action))) {
+                inUse.createEntityManager().close();
+                refreshing.refreshMetadata(null);
+                refreshing.createEntityManager().close();
+                inUse.createEntityManager().close();
+                assertThrows(action, SQLException.class, this::countRows);
+            }
+        }
+    }
+
+    /** Creating tables does not change existing ones. Dropping them would have added the column. */
+    @Test
+    public void factoryInUseAddsAColumnOnlyInsteadOfDroppingTheTable() throws SQLException {
+        for (Map<String, Object> properties : List.<Map<String, Object>>of(CREATE, DROP_AND_CREATE,
+                Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.CREATE_ONLY),
+                Map.of(PersistenceUnitProperties.DDL_GENERATION, PersistenceUnitProperties.DROP_AND_CREATE))) {
+            try (EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of()); EntityManagerFactoryImpl inUse = createLazyFactory(properties)) {
+                inUse.createEntityManager().close();
+                execute("DROP TABLE REFRESHED_ROW");
+                execute("CREATE TABLE REFRESHED_ROW (OTHER INTEGER)");
+                refreshing.refreshMetadata(NO_SCHEMA_GENERATION);
+                refreshing.createEntityManager().close();
+                inUse.createEntityManager().close();
+                try (ResultSet columns = connection.getMetaData().getColumns(null, null, "REFRESHED_ROW", "ID")) {
+                    assertEquals(properties.toString(), properties.containsValue(PersistenceUnitProperties.SCHEMA_GENERATION_DROP_AND_CREATE_ACTION)
+                            || properties.containsValue(PersistenceUnitProperties.DROP_AND_CREATE), columns.next());
+                }
+            }
+            execute("DROP TABLE REFRESHED_ROW");
+        }
+    }
+
+    /** A factory in use has moved to the replaced version before, with the same settings. */
+    @Test
+    public void unusedFactoryKeepsTheRowsOfAClosedNewerVersion() throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl inUse = createLazyFactory(DROP_AND_CREATE)) {
+            EntityManagerFactoryImpl unused;
+            try (EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of())) {
+                inUse.createEntityManager().close();
+                refreshing.refreshMetadata(NO_SCHEMA_GENERATION);
+                refreshing.createEntityManager().close();
+                unused = createLazyFactory(DROP_AND_CREATE);
+                try (EntityManagerFactoryImpl last = createLazyFactory(Map.of())) {
+                    inUse.createEntityManager().close();
+                    last.refreshMetadata(NO_SCHEMA_GENERATION);
+                    insertRow(last);
+                }
+            }
+            try (unused) {
+                unused.createEntityManager().close();
+                assertEquals(1, countRows());
+            }
+        }
+    }
+
+    @Test
+    public void factoryInUseValidatesTheSchemaOfAReplacedVersion() throws SQLException {
+        execute("CREATE TABLE REFRESHED_ROW (ID INTEGER PRIMARY KEY)");
+        try (EntityManagerFactoryImpl inUse = createLazyFactory(Map.of(PersistenceUnitProperties.SCHEMA_GENERATION_DATABASE_ACTION,
+                PersistenceUnitProperties.SCHEMA_GENERATION_VALIDATE_ACTION))) {
+            try (EntityManagerFactoryImpl refreshing = createLazyFactory(Map.of())) {
+                inUse.createEntityManager().close();
+                refreshing.refreshMetadata(null);
+                refreshing.createEntityManager().close();
+                execute("DROP TABLE REFRESHED_ROW");
+                assertThrows(PersistenceException.class, inUse::createEntityManager);
+                refreshing.refreshMetadata(NO_SCHEMA_GENERATION);
+                refreshing.createEntityManager().close();
+            }
+            Throwable failure = assertThrows(PersistenceException.class, inUse::createEntityManager);
+            assertTrue(failure.toString(), failure.getCause() instanceof SchemaValidationException);
         }
     }
 

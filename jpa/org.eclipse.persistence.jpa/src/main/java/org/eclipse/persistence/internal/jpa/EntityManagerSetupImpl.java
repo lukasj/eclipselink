@@ -588,6 +588,8 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
 
         private final MetadataSourceSelection metadataSource;
         private final boolean isMovedToNewVersion;
+        /** Set if this factory has used an older version and has only moved to this one, without a refresh of its own. */
+        private final boolean isReplacingUsedVersion;
         /** Replaces a script that must not run. Without a value, the one of a system property would run. */
         private static final Reader NO_SCRIPT = new StringReader("");
 
@@ -602,32 +604,37 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         private volatile Map<String, Object> properties;
 
         private OwnSchemaGeneration(Map<String, Object> properties, MetadataSourceSelection metadataSource,
-                Object tuner, Object customizer, boolean isMovedToNewVersion) {
+                Object tuner, Object customizer, boolean isMovedToNewVersion, boolean isReplacingUsedVersion) {
             this.properties = keepSchemaGenerationProperties(properties);
             this.metadataSource = metadataSource;
             this.tuner = tuner;
             this.customizer = customizer;
             this.isMovedToNewVersion = isMovedToNewVersion;
+            this.isReplacingUsedVersion = isReplacingUsedVersion;
         }
 
         OwnSchemaGeneration(Map<String, Object> properties, Map<String, Object> unitProperties) {
             this(properties, MetadataSourceSelection.of(unitProperties), getConfigProperty(PersistenceUnitProperties.TUNING, unitProperties),
-                    getConfigProperty(PersistenceUnitProperties.SESSION_CUSTOMIZER, unitProperties), false);
+                    getConfigProperty(PersistenceUnitProperties.SESSION_CUSTOMIZER, unitProperties), false, false);
         }
 
         /**
          * Return the schema generation of the same factory for a newer version of the metadata.
          */
-        OwnSchemaGeneration forNewVersion(Map<String, Object> refreshProperties) {
+        OwnSchemaGeneration forNewVersion(Map<String, Object> refreshProperties, boolean isReplacingUsedVersion) {
             OwnSchemaGeneration newSchemaGeneration = new OwnSchemaGeneration(mergeMaps(refreshProperties, properties),
                     metadataSource.withOverrides(refreshProperties),
                     refreshProperties.getOrDefault(PersistenceUnitProperties.TUNING, tuner),
-                    refreshProperties.getOrDefault(PersistenceUnitProperties.SESSION_CUSTOMIZER, customizer), true);
+                    refreshProperties.getOrDefault(PersistenceUnitProperties.SESSION_CUSTOMIZER, customizer), true, isReplacingUsedVersion);
             newSchemaGeneration.finishedScripts.putAll(finishedScripts);
             newSchemaGeneration.finishedDDLScripts.addAll(finishedDDLScripts);
             newSchemaGeneration.requestedProperties.addAll(requestedProperties);
             newSchemaGeneration.requestedProperties.addAll(refreshProperties.keySet());
             return newSchemaGeneration;
+        }
+
+        boolean isReplacingUsedVersion() {
+            return isReplacingUsedVersion;
         }
 
         /**
@@ -1133,7 +1140,21 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
                     // An old version must not generate its schema again, a newer one may have stored data since then.
 
                     Map<String, Object> schemaProperties = chooseSchemaGeneration(deployProperties, ownSchemaGeneration);
-                    if (!isMetadataExpired || !generatesSchema(schemaProperties)) {
+                    if (ownSchemaGeneration != null && ownSchemaGeneration.isReplacingUsedVersion && compositeMemberEmSetupImpls == null) {
+                        // The factory was not created for this version, and the one that has deployed it may have stored data.
+                        if (!isMetadataExpired || !generatesSchema(schemaProperties)) {
+                            writeDDLWithoutDataLoss(schemaProperties, classLoaderToUse);
+                            if (generatesSchema(schemaProperties)) {
+                                // A factory with the same settings can use this version after a refresh, without dropping the tables.
+                                completedSchemaGeneration = schemaGenerationProperties(schemaProperties);
+                            }
+                            // The skipped scripts count as finished, or they would delete rows of a later version.
+                            ownSchemaGeneration.finish(schemaProperties);
+                            ownSchemaGeneration.addCustomizerChanges(session.getProperties(), customizerSchemaGeneration);
+                        } else {
+                            session.log(SessionLog.INFO, SessionLog.DDL, "schema_generation_skipped_old_version", new Object[] {persistenceUnitInfo.getPersistenceUnitName(), session.getName()});
+                        }
+                    } else if (!isMetadataExpired || !generatesSchema(schemaProperties)) {
                         writeDDL(schemaProperties, classLoaderToUse);
                         if (ownSchemaGeneration != null) {
                             ownSchemaGeneration.finish(schemaProperties);
@@ -5465,6 +5486,46 @@ public class EntityManagerSetupImpl implements MetadataRefreshListener {
         }
         if (generatesSchema) {
             completedSchemaGeneration = schemaGenerationProperties(props);
+        }
+    }
+
+    /**
+     * Generate the DDL for a version that may have stored data already. In the database, this drops nothing and runs no script.
+     * Instead of dropping and creating the tables, it creates missing tables and columns.
+     */
+    private void writeDDLWithoutDataLoss(Map<String, Object> props, ClassLoader classLoader) {
+        Map<String, Object> newProperties = EntityManagerFactoryProvider.copyWithDefaults(props);
+        DatabaseSessionImpl schemaSession = getDatabaseSession(props);
+        try (SchemaGenerationAccessor accessor = schemaSession != getDatabaseSession()
+                && schemaSession.getAccessor() instanceof SchemaGenerationAccessor borrowed ? borrowed : null) {
+            if (hasConfigProperty(DDL_GENERATION, props)) {
+                if (writesDDLToDatabase(props)) {
+                    if (PersistenceUnitProperties.DDL_BOTH_GENERATION.equals(getConfigPropertyAsString(PersistenceUnitProperties.DDL_GENERATION_MODE, props))) {
+                        // The files still get the DDL of the original action.
+                        newProperties.put(PersistenceUnitProperties.DDL_GENERATION_MODE, PersistenceUnitProperties.DDL_SQL_SCRIPT_GENERATION);
+                        writeDDL(newProperties, schemaSession, classLoader);
+                        newProperties.put(PersistenceUnitProperties.DDL_GENERATION_MODE, PersistenceUnitProperties.DDL_DATABASE_GENERATION);
+                    }
+                    String ddlGeneration = getConfigPropertyAsString(DDL_GENERATION, props);
+                    if (PersistenceUnitProperties.DROP_AND_CREATE.equalsIgnoreCase(ddlGeneration)) {
+                        newProperties.put(DDL_GENERATION, PersistenceUnitProperties.CREATE_OR_EXTEND);
+                    } else if (PersistenceUnitProperties.DROP_ONLY.equalsIgnoreCase(ddlGeneration)) {
+                        newProperties.put(DDL_GENERATION, NONE);
+                    }
+                }
+            } else {
+                boolean createsTables = hasDatabaseAction(props, SCHEMA_GENERATION_CREATE_ACTION, PersistenceUnitProperties.CREATE_OR_EXTEND, SCHEMA_GENERATION_DROP_AND_CREATE_ACTION);
+                if (createsTables && generationSources(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_CREATE_SCRIPT_SOURCE, props).contains(SCHEMA_GENERATION_METADATA_SOURCE)) {
+                    newProperties.put(SCHEMA_GENERATION_CREATE_SOURCE, SCHEMA_GENERATION_METADATA_SOURCE);
+                    if (hasDatabaseAction(props, SCHEMA_GENERATION_DROP_AND_CREATE_ACTION)) {
+                        newProperties.put(SCHEMA_GENERATION_DATABASE_ACTION, PersistenceUnitProperties.CREATE_OR_EXTEND);
+                    }
+                } else if (createsTables || hasDatabaseAction(props, SCHEMA_GENERATION_DROP_ACTION)) {
+                    newProperties.put(SCHEMA_GENERATION_DATABASE_ACTION, SCHEMA_GENERATION_NONE_ACTION);
+                }
+                newProperties.put(SCHEMA_GENERATION_SQL_LOAD_SCRIPT_SOURCE, OwnSchemaGeneration.NO_SCRIPT);
+            }
+            writeDDL(newProperties, schemaSession, classLoader);
         }
     }
 

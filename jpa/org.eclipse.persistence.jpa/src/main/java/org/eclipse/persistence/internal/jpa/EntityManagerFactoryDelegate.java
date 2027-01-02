@@ -229,12 +229,22 @@ public class EntityManagerFactoryDelegate implements EntityManagerFactory, Persi
     /**
      * Create the delegate for a new version of the metadata. It keeps the schema generation properties of the factory,
      * because the given properties may contain those of another factory.
+     *
+     * @param refreshProperties the properties of a refresh by this factory, or null if it only moves to the new version
      */
     EntityManagerFactoryDelegate(EntityManagerSetupImpl setupImpl, Map<String, Object> properties, EntityManagerFactoryDelegate oldDelegate, Map<String, Object> refreshProperties) {
         this(setupImpl, properties, oldDelegate.owner);
         if (oldDelegate.schemaGeneration != null) {
-            this.schemaGeneration = oldDelegate.schemaGeneration.forNewVersion(refreshProperties);
+            this.schemaGeneration = oldDelegate.schemaGeneration.forNewVersion(refreshProperties != null ? refreshProperties : Map.of(),
+                    refreshProperties == null && oldDelegate.isInUse());
         }
+    }
+
+    /**
+     * Return whether the factory has used this version of the metadata, or an older one and has not refreshed since then.
+     */
+    private boolean isInUse() {
+        return session != null || schemaGeneration.isReplacingUsedVersion();
     }
 
     /**
