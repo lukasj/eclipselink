@@ -246,6 +246,8 @@ public class SubSelectExpression extends BaseExpression {
             public void iterate(Expression each) {
                 if (each instanceof SubSelectExpression subSelect) {
                     subSelect.additionalCriteriaClass = criteriaClass;
+                } else if (each instanceof CollectionExpression collection) {
+                    collection.iterateOnElements(this);
                 }
             }
         }.iterateOn(criteria);

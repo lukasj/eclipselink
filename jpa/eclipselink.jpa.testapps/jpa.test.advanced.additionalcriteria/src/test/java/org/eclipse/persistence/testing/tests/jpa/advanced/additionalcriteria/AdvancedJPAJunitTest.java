@@ -49,11 +49,14 @@ import org.eclipse.persistence.queries.DatabaseQuery;
 import org.eclipse.persistence.sessions.DatabaseRecord;
 import org.eclipse.persistence.testing.framework.jpa.junit.JUnitTestCase;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Bolt;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Colleague;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Eater;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Foreman;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Helper;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Hinge;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Inspection;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Latch;
+import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Leaflet;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Licence;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Lid;
 import org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Manual;
@@ -137,6 +140,9 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
         suite.addTest(new AdvancedJPAJunitTest("testCriteriaWithSubqueryOfTenant"));
         suite.addTest(new AdvancedJPAJunitTest("testOuterJoinWithoutSubqueryInOnClause"));
         suite.addTest(new AdvancedJPAJunitTest("testCriteriaInAllClausesOfSubquery"));
+        suite.addTest(new AdvancedJPAJunitTest("testCriteriaThatLeadToTheSameEntityInList"));
+        suite.addTest(new AdvancedJPAJunitTest("testCriteriaWithSubqueryInList"));
+        suite.addTest(new AdvancedJPAJunitTest("testCriteriaThatLeadToTheSameEntityInSubquery"));
         suite.addTest(new AdvancedJPAJunitTest("testCriteriaKeepPropertyValue"));
 
         return suite;
@@ -881,6 +887,73 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
     }
 
     /**
+     * The criteria of Colleague navigate to another Colleague within a list. They are not applied to the boss,
+     * and they must not turn the outer join of the query to the boss into an inner one.
+     */
+    public void testCriteriaThatLeadToTheSameEntityInList() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            assertEquals("Incorrect number of colleagues", 1, countInToolbox(em, id, "SELECT COUNT(c) FROM Colleague c, Toolbox t WHERE t.id = :id AND c MEMBER OF t.colleagues"));
+            for (String join : new String[] {"JOIN", "LEFT JOIN"}) {
+                assertEquals("Incorrect result of " + join, 1, countInToolbox(em, id, "SELECT COUNT(c) FROM Toolbox t " + join + " t.colleagues c WHERE t.id = :id"));
+            }
+            Toolbox toolbox = findToolbox(em, id, "SELECT t FROM Toolbox t LEFT JOIN FETCH t.colleagues WHERE t.id = :id");
+            assertEquals("Incorrect number of fetched colleagues", 1, toolbox.colleagues.size());
+            for (String from : new String[] {"Toolbox t LEFT JOIN t.colleagues c", "Toolbox t JOIN t.colleagues c", "Toolbox t, Colleague c"}) {
+                String jpql = "SELECT c.id, b.id FROM " + from + " LEFT JOIN c.boss b ON b.department = 'Support' WHERE t.id = :id AND c MEMBER OF t.colleagues";
+                List<Object[]> rows = em.createQuery(jpql, Object[].class).setParameter("id", id).getResultList();
+                assertEquals("Incorrect number of rows: " + jpql, 1, rows.size());
+                assertNotNull("The colleague is missing: " + jpql, rows.get(0)[0]);
+                assertNull("Incorrect boss: " + jpql, rows.get(0)[1]);
+            }
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The criteria of Leaflet have a subquery on Leaflet within a list, in which they are not applied again.
+     */
+    public void testCriteriaWithSubqueryInList() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            assertEquals("Incorrect number of leaflets", 1, countInToolbox(em, id, "SELECT COUNT(l) FROM Leaflet l, Toolbox t WHERE t.id = :id AND l MEMBER OF t.leaflets"));
+            for (String join : new String[] {"JOIN", "LEFT JOIN"}) {
+                assertEquals("Incorrect result of " + join, 1, countInToolbox(em, id, "SELECT COUNT(l) FROM Toolbox t " + join + " t.leaflets l WHERE t.id = :id"));
+                assertEquals("Incorrect first leaflet of " + join, 0, countInToolbox(em, id, "SELECT COUNT(l) FROM Toolbox t " + join + " t.firstLeaflet l WHERE t.id = :id"));
+                assertEquals("Incorrect last leaflet of " + join, 1, countInToolbox(em, id, "SELECT COUNT(l) FROM Toolbox t " + join + " t.lastLeaflet l WHERE t.id = :id"));
+            }
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
+     * The criteria of Foreman navigate to other foremen only within a subquery. They are applied to the boss as well.
+     */
+    public void testCriteriaThatLeadToTheSameEntityInSubquery() {
+        Integer id = createToolbox();
+        EntityManager em = createToolboxReader();
+        try {
+            assertEquals("Incorrect number of foremen", 4, countInToolbox(em, id, "SELECT COUNT(f) FROM Toolbox t JOIN t.foremen f WHERE t.id = :id"));
+            for (String innerJoinInWhereClause : new String[] {"true", "false"}) {
+                for (String join : new String[] {"JOIN", "LEFT JOIN"}) {
+                    assertEquals("Incorrect number of bosses of " + join, 1L,
+                            em.createQuery("SELECT COUNT(b) FROM Toolbox t JOIN t.foremen f " + join + " f.boss b WHERE t.id = :id", Long.class)
+                                    .setHint(QueryHints.INNER_JOIN_IN_WHERE_CLAUSE, innerJoinInWhereClause)
+                                    .setParameter("id", id).getSingleResult().longValue());
+                }
+            }
+            assertEquals("Incorrect number of foremen with a boss", 1,
+                    countInToolbox(em, id, "SELECT COUNT(f) FROM Toolbox t JOIN t.foremen f WHERE t.id = :id AND f.boss.id IS NOT NULL"));
+        } finally {
+            closeEntityManager(em);
+        }
+    }
+
+    /**
      * The converter changes the value that it is given, which must not be the one of the application.
      */
     public void testCriteriaKeepPropertyValue() {
@@ -912,7 +985,7 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
             em.setProperty("NAME", "ToolStud1");
             em.setProperty("NUT_SIZE", 8);
             em.setProperty("NUT_COLOR", "Grey");
-            for (String target : new String[] {"bolts", "users", "mascot", "emptyPouch", "manuals", "permits", "licences", "volumes", "vouchers", "receipts"}) {
+            for (String target : new String[] {"bolts", "users", "mascot", "emptyPouch", "manuals", "permits", "licences", "volumes", "vouchers", "receipts", "colleagues", "leaflets"}) {
                 String sql = prepareSQL(em, "SELECT t.id, x.id FROM Toolbox t LEFT JOIN t." + target + " x");
                 assertTrue(sql, sql.contains("LEFT OUTER JOIN"));
                 assertFalse(sql, hasSubqueryInOnClause(sql));
@@ -923,6 +996,10 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
             String sql = prepareSQL(em, "SELECT t FROM Toolbox t LEFT JOIN FETCH t.receipts");
             String derivedTable = sql.substring(sql.indexOf("(SELECT"), sql.indexOf(" FROM JPA_AC_RECEIPT"));
             assertTrue(sql, derivedTable.contains("RECEIPT_ORDER"));
+            // The criteria refer to this column, which is neither mapped by the target nor used by the join.
+            sql = prepareSQL(em, "SELECT t.id, l.id FROM Toolbox t LEFT JOIN t.lastLeaflet l");
+            derivedTable = sql.substring(sql.indexOf("(SELECT"), sql.indexOf(" FROM JPA_AC_LEAFLET"));
+            assertTrue(sql, derivedTable.contains("TOOLBOX_ID"));
         }
     }
 
@@ -973,7 +1050,8 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
      * a foot, a cold sandwich, three lids with a hinge each, two latches,
      * four helpers, an empty pouch and a full one,
      * two editions of a manual, a permit, a licence, a ticket, a voucher and a receipt for each nut,
-     * three editions of a volume, the last one of another tenant, and two inspections.
+     * three editions of a volume, the last one of another tenant, two inspections,
+     * three colleagues and two editions of a leaflet.
      */
     private Integer createToolbox() {
         EntityManager em = createEntityManager();
@@ -1065,6 +1143,28 @@ public class AdvancedJPAJunitTest extends JUnitTestCase {
                 em.persist(volume);
                 toolbox.volumes.add(volume);
             }
+            // Only the second colleague works in the department of the boss. The first one has no boss.
+            Colleague head = null;
+            for (String department : new String[] {"Sales", "Sales", "Support"}) {
+                head = new Colleague(department, head);
+                em.persist(head);
+                toolbox.colleagues.add(head);
+            }
+            for (int edition = 1; edition <= 2; edition++) {
+                Leaflet leaflet = new Leaflet(edition);
+                em.persist(leaflet);
+                toolbox.leaflets.add(leaflet);
+            }
+            // The second foreman has two reports and is hidden, so only the last one has a visible boss.
+            Foreman top = new Foreman(null);
+            Foreman hidden = new Foreman(top);
+            Foreman first = new Foreman(hidden);
+            for (Foreman foreman : new Foreman[] {top, hidden, first, new Foreman(hidden), new Foreman(first)}) {
+                em.persist(foreman);
+                toolbox.foremen.add(foreman);
+            }
+            toolbox.firstLeaflet = toolbox.leaflets.get(0);
+            toolbox.lastLeaflet = toolbox.leaflets.get(1);
             em.persist(toolbox);
             em.flush();
             em.createNativeQuery("UPDATE JPA_AC_VOLUME SET OWNER_TAG = 'B' WHERE ID = " + toolbox.volumes.get(2).id).executeUpdate();

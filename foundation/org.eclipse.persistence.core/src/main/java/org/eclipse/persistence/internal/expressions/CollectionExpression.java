@@ -122,6 +122,20 @@ public class CollectionExpression extends ConstantExpression {
         return result;
     }
 
+    /**
+     * INTERNAL:
+     * Most iterators do not visit the elements of the list. Those that need them call this method.
+     */
+    void iterateOnElements(ExpressionIterator<?> iterator) {
+        if (this.value instanceof Collection<?> values) {
+            for (Object element : values) {
+                if (element instanceof Expression expression) {
+                    expression.iterateOn(iterator);
+                }
+            }
+        }
+    }
+
     private boolean hasPathElement() {
         return this.value instanceof Collection<?> values && values.stream().anyMatch(CollectionExpression::isPath);
     }

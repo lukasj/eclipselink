@@ -1038,12 +1038,15 @@ public class QueryKeyExpression extends ObjectExpression {
         ExpressionBuilder builder = new ExpressionBuilder(source.getJavaClass());
         builder.setSession(getSession().getRootSession(null));
         Set<ClassDescriptor> reached = new HashSet<>();
+        // Subqueries are left out: the criteria are not applied again within their own subqueries.
         new ExpressionIterator<Void>() {
             @Override
             public void iterate(Expression each) {
                 if (each.isQueryKeyExpression() && each.getBuilder() == builder && !((QueryKeyExpression) each).isAttribute()
                         && ((QueryKeyExpression) each).getDescriptor() != null) {
                     reached.add(((QueryKeyExpression) each).getDescriptor());
+                } else if (each instanceof CollectionExpression collection) {
+                    collection.iterateOnElements(this);
                 }
             }
         }.iterateOn(criteria.clone().rebuildOn(builder));

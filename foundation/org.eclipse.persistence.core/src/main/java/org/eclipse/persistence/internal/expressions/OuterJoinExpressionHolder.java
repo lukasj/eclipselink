@@ -110,6 +110,9 @@ public class OuterJoinExpressionHolder implements Comparable<OuterJoinExpression
             @Override
             public void iterate(Expression each) {
                 hasSubquery[0] |= each.isSubSelectExpression();
+                if (each instanceof CollectionExpression collection) {
+                    collection.iterateOnElements(this);
+                }
             }
         }.iterateOn(this.targetCriteria);
         return hasSubquery[0];

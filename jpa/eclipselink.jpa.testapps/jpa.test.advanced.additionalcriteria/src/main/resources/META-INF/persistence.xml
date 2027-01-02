@@ -1,6 +1,6 @@
 <!--
 
-    Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+    Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
     Copyright (c) 2019, 2022 Oracle and/or its affiliates. All rights reserved.
 
     This program and the accompanying materials are made available under the
@@ -19,13 +19,16 @@
     <persistence-unit name="additional-criteria">
         <provider>org.eclipse.persistence.jpa.PersistenceProvider</provider>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Bolt</class>
+        <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Colleague</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.DayConverter</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Eater</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Food</class>
+        <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Foreman</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Helper</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Hinge</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Inspection</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Latch</class>
+        <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Leaflet</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Licence</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Lid</class>
         <class>org.eclipse.persistence.testing.models.jpa.advanced.additionalcriteria.Manual</class>

@@ -141,6 +141,30 @@ public class Toolbox {
     @JoinColumn(name="TOOLBOX_ID")
     public List<Inspection> inspections = new ArrayList<>();
 
+    /** The criteria of the target lead back to the same entity within a list. */
+    @OneToMany
+    @JoinColumn(name="TOOLBOX_ID")
+    public List<Colleague> colleagues = new ArrayList<>();
+
+    /** The criteria of the target have a subquery on the same entity within a list. */
+    @OneToMany
+    @JoinColumn(name="TOOLBOX_ID")
+    public List<Leaflet> leaflets = new ArrayList<>();
+
+    /** The criteria of the target lead back to the same entity, but only within a subquery. */
+    @OneToMany
+    @JoinColumn(name="TOOLBOX_ID")
+    public List<Foreman> foremen = new ArrayList<>();
+
+    /** This join does not use the column of the other relationship, which the criteria refer to. */
+    @ManyToOne(fetch=FetchType.LAZY)
+    @JoinColumn(foreignKey=@ForeignKey(NO_CONSTRAINT))
+    public Leaflet firstLeaflet;
+
+    @ManyToOne(fetch=FetchType.LAZY)
+    @JoinColumn(foreignKey=@ForeignKey(NO_CONSTRAINT))
+    public Leaflet lastLeaflet;
+
     /** Used by the criteria of Voucher. */
     @ManyToOne(fetch=FetchType.LAZY)
     @JoinColumn(foreignKey=@ForeignKey(NO_CONSTRAINT))

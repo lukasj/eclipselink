@@ -1,5 +1,5 @@
 /*
- * Copyright (c) 2026 Contributors to the Eclipse Foundation. All rights reserved.
+ * Copyright (c) 2026, 2027 Contributors to the Eclipse Foundation. All rights reserved.
  * Copyright (c) 1998, 2025 Oracle and/or its affiliates. All rights reserved.
  *
  * This program and the accompanying materials are made available under the
@@ -399,9 +399,9 @@ public abstract class ObjectExpression extends DataExpression {
     private static boolean needsOwnJoins(Expression criteria, List<Expression> joinsOfQuery) {
         boolean[] hasSubSelect = {false};
         Set<String> names = new HashSet<>();
-        new ExpressionIterator<Void>() {
+        new CompleteExpressionIterator() {
             @Override
-            public void iterate(Expression each) {
+            protected void visit(Expression each) {
                 if (each.isSubSelectExpression()) {
                     hasSubSelect[0] = true;
                 } else if (each.isQueryKeyExpression()) {

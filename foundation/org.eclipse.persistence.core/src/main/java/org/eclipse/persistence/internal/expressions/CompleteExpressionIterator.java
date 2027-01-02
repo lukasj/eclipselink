@@ -15,7 +15,6 @@ import org.eclipse.persistence.expressions.Expression;
 import org.eclipse.persistence.internal.queries.ReportItem;
 import org.eclipse.persistence.queries.ReportQuery;
 
-import java.util.Collection;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.Set;
@@ -44,12 +43,8 @@ public abstract class CompleteExpressionIterator extends ExpressionIterator<Void
             iterateOnClauses(((SubSelectExpression) each).getSubQuery());
         } else if (each.isObjectExpression()) {
             iterateOnNullable(((ObjectExpression) each).getOnClause());
-        } else if (each instanceof CollectionExpression collection && collection.getValue() instanceof Collection<?> values) {
-            for (Object value : values) {
-                if (value instanceof Expression element) {
-                    iterateOn(element);
-                }
-            }
+        } else if (each instanceof CollectionExpression collection) {
+            collection.iterateOnElements(this);
         }
     }
 

@@ -2314,6 +2314,8 @@ public class SQLSelectStatement extends SQLStatement {
                     if (field != null && alias.equals(field.getTable())) {
                         columns.add(field);
                     }
+                } else if (each instanceof CollectionExpression collection) {
+                    collection.iterateOnElements(this);
                 }
             }
         };
